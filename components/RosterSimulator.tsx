@@ -26,6 +26,7 @@ import {
   FolderOpen,
   GripVertical,
   RefreshCw,
+  Copy,
 } from 'lucide-react';
 import { DashboardData, GenericDimData } from '../types';
 import { findTeamLogo } from '../utils/teamUtils';
@@ -171,6 +172,58 @@ const ACCENT_STYLES: Record<
     ring: 'ring-slate-400/50',
   },
 };
+
+type MultiHighlightKey = 'cyan' | 'fuchsia' | 'amber' | 'rose' | 'emerald';
+type MultiHighlightSetting = 'auto' | MultiHighlightKey;
+
+const MULTI_HIGHLIGHT_STYLES: Record<
+  MultiHighlightKey,
+  {
+    label: string;
+    swatch: string;
+    border: string;
+    bg: string;
+    text: string;
+  }
+> = {
+  cyan: {
+    label: 'Ciano',
+    swatch: 'bg-cyan-400',
+    border: 'border-cyan-400/80',
+    bg: 'bg-cyan-500/15',
+    text: 'text-cyan-300',
+  },
+  fuchsia: {
+    label: 'Roxo',
+    swatch: 'bg-fuchsia-400',
+    border: 'border-fuchsia-400/80',
+    bg: 'bg-fuchsia-500/15',
+    text: 'text-fuchsia-300',
+  },
+  amber: {
+    label: 'Dourado',
+    swatch: 'bg-amber-400',
+    border: 'border-amber-400/80',
+    bg: 'bg-amber-500/15',
+    text: 'text-amber-300',
+  },
+  rose: {
+    label: 'Rosa',
+    swatch: 'bg-rose-400',
+    border: 'border-rose-400/80',
+    bg: 'bg-rose-500/15',
+    text: 'text-rose-300',
+  },
+  emerald: {
+    label: 'Esmeralda',
+    swatch: 'bg-emerald-400',
+    border: 'border-emerald-400/80',
+    bg: 'bg-emerald-500/15',
+    text: 'text-emerald-300',
+  },
+};
+
+const MULTI_HIGHLIGHT_KEYS: MultiHighlightKey[] = ['cyan', 'fuchsia', 'amber', 'rose', 'emerald'];
 
 const TEAM_DEFAULT_COLORS: Record<string, AccentKey> = {
   'FLUXO W7M': 'violet',
@@ -486,11 +539,14 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
   const [columns, setColumns] = useState<2 | 3 | 4>(3);
   const [cleanPrintMode, setCleanPrintMode] = useState<boolean>(false);
   const [showHiddenTeams, setShowHiddenTeams] = useState<boolean>(true);
+  const [transferMode, setTransferMode] = useState<'move' | 'multi'>('multi');
+  const [multiHighlightSetting, setMultiHighlightSetting] = useState<MultiHighlightSetting>('auto');
   const [hasInitialized, setHasInitialized] = useState<boolean>(false);
 
   // Interactive Controls State
   const [poolSearch, setPoolSearch] = useState<string>('');
   const [poolRoleFilter, setPoolRoleFilter] = useState<string>('ALL');
+  const [poolScope, setPoolScope] = useState<'free' | 'all'>('free');
   const [dragPayload, setDragPayload] = useState<{
     playerId: string;
     sourceTeamId: string | null;
@@ -601,18 +657,45 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
     return map;
   }, [basePlayersMap, customPlayers]);
 
-  // Track which player is currently in which team
+  // Track all team assignments per player (supports 1 or multiple teams)
   const playerAssignmentMap = useMemo(() => {
-    const map = new Map<string, { teamId: string; teamName: string; slotIdx: number }>();
+    const map = new Map<string, Array<{ teamId: string; teamName: string; slotIdx: number }>>();
     teams.forEach((team) => {
       team.slots.forEach((pId, idx) => {
         if (pId) {
-          map.set(pId, { teamId: team.id, teamName: team.name, slotIdx: idx });
+          const list = map.get(pId) || [];
+          list.push({ teamId: team.id, teamName: team.name, slotIdx: idx });
+          map.set(pId, list);
         }
       });
     });
     return map;
   }, [teams]);
+
+  // Index map of players appearing in 2+ distinct teams for consistent color coding
+  const multiTeamPlayerIndexMap = useMemo(() => {
+    const multiIds: string[] = [];
+    playerAssignmentMap.forEach((list, playerId) => {
+      const uniqueTeamCount = new Set(list.map((a) => a.teamId)).size;
+      if (uniqueTeamCount > 1) {
+        multiIds.push(playerId);
+      }
+    });
+    multiIds.sort();
+    const indexMap = new Map<string, number>();
+    multiIds.forEach((id, idx) => indexMap.set(id, idx));
+    return indexMap;
+  }, [playerAssignmentMap]);
+
+  const getMultiHighlightStyle = (playerId: string) => {
+    const multiIdx = multiTeamPlayerIndexMap.get(playerId);
+    if (multiIdx === undefined) return null;
+    if (multiHighlightSetting === 'auto') {
+      const key = MULTI_HIGHLIGHT_KEYS[multiIdx % MULTI_HIGHLIGHT_KEYS.length];
+      return MULTI_HIGHLIGHT_STYLES[key];
+    }
+    return MULTI_HIGHLIGHT_STYLES[multiHighlightSetting];
+  };
 
   // Free Agents (Players not currently assigned to any slot)
   const freeAgents = useMemo(() => {
@@ -626,40 +709,45 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
     return list;
   }, [allPlayersMap, playerAssignmentMap]);
 
-  const filteredFreeAgents = useMemo(() => {
-    return freeAgents.filter((p) => {
+  const sidebarPlayersList = useMemo(() => {
+    const source =
+      poolScope === 'free'
+        ? freeAgents
+        : Array.from<SimPlayer>(allPlayersMap.values()).sort(
+            (a, b) => b.kills - a.kills || a.name.localeCompare(b.name)
+          );
+
+    return source.filter((p) => {
       const q = poolSearch.trim().toLowerCase();
+      const assignments = playerAssignmentMap.get(p.id) || [];
       const matchSearch =
         !q ||
         p.name.toLowerCase().includes(q) ||
         p.originTeam.toLowerCase().includes(q) ||
+        assignments.some((a) => a.teamName.toLowerCase().includes(q)) ||
         p.role.toLowerCase().includes(q);
       const matchRole = isRoleMatch(p, poolRoleFilter);
       return matchSearch && matchRole;
     });
-  }, [freeAgents, poolSearch, poolRoleFilter]);
+  }, [freeAgents, allPlayersMap, poolScope, poolSearch, poolRoleFilter, playerAssignmentMap]);
 
   // Core Roster Operations
-  const assignPlayerToSlot = (playerId: string, targetTeamId: string, targetSlotIdx: number) => {
+  const assignPlayerToSlot = (
+    playerId: string,
+    targetTeamId: string,
+    targetSlotIdx: number,
+    options?: {
+      mode?: 'move' | 'multi';
+      sourceTeamId?: string | null;
+      sourceSlotIdx?: number | null;
+    }
+  ) => {
+    const effectiveMode = options?.mode ?? transferMode;
+
     setTeams((prev) => {
       const next = prev.map((t) => ({ ...t, slots: [...t.slots] }));
-
-      // Locate source if player is already in a team slot
-      let sourceTeam: SimTeam | undefined;
-      let sourceIdx = -1;
-      for (const t of next) {
-        const idx = t.slots.findIndex((id) => id === playerId);
-        if (idx !== -1) {
-          sourceTeam = t;
-          sourceIdx = idx;
-          break;
-        }
-      }
-
       const targetTeam = next.find((t) => t.id === targetTeamId);
-      if (!targetTeam || targetSlotIdx < 0) {
-        return prev;
-      }
+      if (!targetTeam || targetSlotIdx < 0) return prev;
 
       while (targetTeam.slots.length <= targetSlotIdx) {
         targetTeam.slots.push(null);
@@ -667,24 +755,60 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
 
       const displacedPlayerId = targetTeam.slots[targetSlotIdx];
 
+      // Determine source slot
+      let sourceTeam: SimTeam | undefined;
+      let sourceIdx = -1;
+      if (options?.sourceTeamId && options.sourceSlotIdx !== null && options.sourceSlotIdx !== undefined) {
+        sourceTeam = next.find((t) => t.id === options.sourceTeamId);
+        if (sourceTeam && sourceTeam.slots[options.sourceSlotIdx] === playerId) {
+          sourceIdx = options.sourceSlotIdx;
+        }
+      }
+
       // Same slot dropped on itself -> noop
       if (sourceTeam && sourceTeam.id === targetTeam.id && sourceIdx === targetSlotIdx) {
         return prev;
       }
 
-      // Place incoming player in target slot
+      // Reordering/moving within the SAME team always swaps/moves cleanly inside that team
+      const existingInTargetIdx = targetTeam.slots.findIndex((id) => id === playerId);
+      if (existingInTargetIdx !== -1) {
+        targetTeam.slots[targetSlotIdx] = playerId;
+        targetTeam.slots[existingInTargetIdx] = displacedPlayerId ?? null;
+        return next;
+      }
+
+      // Place incoming player into target slot
       targetTeam.slots[targetSlotIdx] = playerId;
 
-      // If coming from another slot, place displaced player into source slot (swap) or clear source slot
-      if (sourceTeam && sourceIdx !== -1) {
-        sourceTeam.slots[sourceIdx] = displacedPlayerId ?? null;
+      if (effectiveMode === 'move') {
+        if (sourceTeam && sourceIdx !== -1) {
+          sourceTeam.slots[sourceIdx] = displacedPlayerId ?? null;
+        } else {
+          // Remove from other teams if moving exclusively via modal/pool
+          next.forEach((t) => {
+            if (t.id !== targetTeam.id) {
+              t.slots = t.slots.map((id) => (id === playerId ? null : id));
+            }
+          });
+        }
       }
 
       return next;
     });
   };
 
-  const appendPlayerToTeam = (playerId: string, targetTeamId: string) => {
+  const appendPlayerToTeam = (
+    playerId: string,
+    targetTeamId: string,
+    options?: {
+      mode?: 'move' | 'multi';
+      sourceTeamId?: string | null;
+      sourceSlotIdx?: number | null;
+    }
+  ) => {
+    const effectiveMode = options?.mode ?? transferMode;
+
     setTeams((prev) => {
       const next = prev.map((t) => ({ ...t, slots: [...t.slots] }));
       const targetTeam = next.find((t) => t.id === targetTeamId);
@@ -693,12 +817,16 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
       // Already in target team -> noop
       if (targetTeam.slots.includes(playerId)) return prev;
 
-      // Remove from source slot if coming from another team
-      for (const t of next) {
-        const idx = t.slots.findIndex((id) => id === playerId);
-        if (idx !== -1) {
-          t.slots[idx] = null;
-          break;
+      if (effectiveMode === 'move') {
+        if (options?.sourceTeamId && options.sourceSlotIdx !== null && options.sourceSlotIdx !== undefined) {
+          const src = next.find((t) => t.id === options.sourceTeamId);
+          if (src && src.slots[options.sourceSlotIdx] === playerId) {
+            src.slots[options.sourceSlotIdx] = null;
+          }
+        } else {
+          next.forEach((t) => {
+            t.slots = t.slots.map((id) => (id === playerId ? null : id));
+          });
         }
       }
 
@@ -799,7 +927,10 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
     setDragOverSlot(null);
     const playerId = dragPayload?.playerId || e.dataTransfer.getData('text/plain');
     if (playerId && allPlayersMap.has(playerId)) {
-      assignPlayerToSlot(playerId, targetTeamId, targetSlotIdx);
+      assignPlayerToSlot(playerId, targetTeamId, targetSlotIdx, {
+        sourceTeamId: dragPayload?.sourceTeamId,
+        sourceSlotIdx: dragPayload?.sourceSlotIdx,
+      });
     }
     setDragPayload(null);
   };
@@ -1075,15 +1206,64 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
 
         {/* SECONDARY SETTINGS BAR */}
         <div className="pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-slate-400 font-medium">Colunas no quadro:</span>
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Transfer Mode Toggle: Repeat across multiple teams vs Exclusive move */}
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs text-slate-400 font-medium">Ao arrastar/mover:</span>
+              <div className="flex items-center gap-1 p-1 bg-black/50 rounded-lg border border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setTransferMode('multi')}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold transition-colors whitespace-nowrap ${
+                    transferMode === 'multi'
+                      ? 'bg-cyan-400 text-black'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                  title="Permite adicionar o mesmo jogador em vários times mantendo nos outros"
+                >
+                  <Copy size={12} />
+                  <span>Multi-Time</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTransferMode('move')}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold transition-colors whitespace-nowrap ${
+                    transferMode === 'move'
+                      ? 'bg-amber-400 text-black'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                  title="Move o jogador removendo do time anterior"
+                >
+                  <ArrowLeftRight size={12} />
+                  <span>Mover</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Multi-Team Highlight Color Selector */}
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs text-slate-400 font-medium">Cor multi-time:</span>
+              <select
+                value={multiHighlightSetting}
+                onChange={(e) => setMultiHighlightSetting(e.target.value as MultiHighlightSetting)}
+                className="bg-black/60 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white focus:outline-none focus:border-cyan-400"
+              >
+                <option value="auto">Automática (1 cor por jogador)</option>
+                <option value="cyan">Destaque Ciano</option>
+                <option value="fuchsia">Destaque Roxo</option>
+                <option value="amber">Destaque Dourado</option>
+                <option value="rose">Destaque Rosa</option>
+                <option value="emerald">Destaque Esmeralda</option>
+              </select>
+            </div>
+
             <div className="flex items-center gap-1 p-1 bg-black/50 rounded-lg border border-white/10">
               {([2, 3, 4] as const).map((col) => (
                 <button
                   key={col}
                   type="button"
                   onClick={() => setColumns(col)}
-                  className={`px-3 py-1 rounded-md text-xs font-bold transition-colors whitespace-nowrap ${
+                  className={`px-2.5 py-1 rounded-md text-xs font-bold transition-colors whitespace-nowrap ${
                     columns === col
                       ? 'bg-amber-400 text-black'
                       : 'text-slate-400 hover:text-white'
@@ -1115,7 +1295,7 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
 
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-slate-400 tabular-nums mr-1">
-              {teams.length} times · {modifiedTeamsCount} alterado(s) · {freeAgents.length} sem time
+              {teams.length} times · {multiTeamPlayerIndexMap.size} em vários times · {freeAgents.length} sem time
             </span>
 
             <button
@@ -1138,26 +1318,39 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
           </div>
         </div>
 
-        {/* ACTIVE 2-CLICK MOVE BANNER */}
+        {/* ACTIVE 2-CLICK MOVE / MULTI BANNER */}
         {movingSelection && (
-          <div className="bg-amber-400/15 border border-amber-400/40 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 text-xs text-amber-200">
-              <ArrowLeftRight size={16} className="text-amber-400 shrink-0" />
+          <div className="bg-cyan-400/15 border border-cyan-400/40 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-xs text-cyan-100">
+              {transferMode === 'multi' ? (
+                <Copy size={16} className="text-cyan-300 shrink-0" />
+              ) : (
+                <ArrowLeftRight size={16} className="text-amber-400 shrink-0" />
+              )}
               <span>
-                Movendo{' '}
+                {transferMode === 'multi' ? 'Adicionando em vários times:' : 'Movendo:'}{' '}
                 <strong className="text-white uppercase">
                   {allPlayersMap.get(movingSelection.playerId)?.name}
                 </strong>{' '}
-                — clique em qualquer slot de destino para mover ou trocar de lugar.
+                — clique em qualquer slot de destino.
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => setMovingSelection(null)}
-              className="px-3 py-1 rounded-lg bg-black/50 hover:bg-black text-xs font-bold text-slate-200 border border-white/15"
-            >
-              Cancelar
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setTransferMode((m) => (m === 'multi' ? 'move' : 'multi'))}
+                className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-bold text-white border border-white/15"
+              >
+                {transferMode === 'multi' ? 'Trocar para Mover' : 'Trocar para Multi-Time'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMovingSelection(null)}
+                className="px-3 py-1 rounded-lg bg-black/50 hover:bg-black text-xs font-bold text-slate-200 border border-white/15"
+              >
+                Cancelar
+              </button>
+            </div>
           </div>
         )}
 
@@ -1189,10 +1382,10 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
             <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
               <div>
                 <h3 className="text-xs font-black uppercase tracking-wider text-white">
-                  Jogadores Sem Time ({filteredFreeAgents.length})
+                  Jogadores ({sidebarPlayersList.length})
                 </h3>
                 <p className="text-[11px] text-slate-400">
-                  Arraste para um slot ou solte aqui para liberar.
+                  Arraste para um slot ou solte aqui para remover.
                 </p>
               </div>
               <button
@@ -1202,6 +1395,31 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                 title="Adicionar jogador personalizado"
               >
                 <UserPlus size={15} />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1 p-1 bg-black/60 rounded-xl border border-white/10">
+              <button
+                type="button"
+                onClick={() => setPoolScope('free')}
+                className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                  poolScope === 'free'
+                    ? 'bg-amber-400 text-black'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Sem Time ({freeAgents.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setPoolScope('all')}
+                className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                  poolScope === 'all'
+                    ? 'bg-amber-400 text-black'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Todos ({allPlayersMap.size})
               </button>
             </div>
 
@@ -1235,7 +1453,7 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                   </select>
                   <input
                     type="text"
-                    placeholder="Ex-time (opc)"
+                    placeholder="Time (opc)"
                     value={newPlayerForm.originTeam}
                     onChange={(e) =>
                       setNewPlayerForm({ ...newPlayerForm, originTeam: e.target.value })
@@ -1267,7 +1485,7 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                 <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
                 <input
                   type="text"
-                  placeholder="Buscar jogador ou ex-time..."
+                  placeholder="Buscar jogador ou time..."
                   value={poolSearch}
                   onChange={(e) => setPoolSearch(e.target.value)}
                   className="w-full bg-black/70 border border-white/10 rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
@@ -1292,18 +1510,21 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
               </div>
             </div>
 
-            {/* Free Agents List */}
+            {/* Players List */}
             <div className="space-y-1.5 max-h-[560px] overflow-y-auto pr-1 custom-scrollbar">
-              {filteredFreeAgents.length === 0 ? (
+              {sidebarPlayersList.length === 0 ? (
                 <div className="py-8 text-center text-xs text-slate-500 border border-dashed border-white/10 rounded-xl px-3">
-                  {freeAgents.length === 0
-                    ? 'Todos os jogadores estão alocados. Arraste alguém para cá ou clique no X de um slot para liberar.'
+                  {poolScope === 'free' && freeAgents.length === 0
+                    ? 'Todos os jogadores estão alocados. Mude para a aba "Todos" acima para arrastar para outros times.'
                     : 'Nenhum jogador encontrado neste filtro.'}
                 </div>
               ) : (
-                filteredFreeAgents.map((player) => {
+                sidebarPlayersList.map((player) => {
                   const shortRole = getShortRole(player.role, player.isCpt);
                   const isSelectedMove = movingSelection?.playerId === player.id;
+                  const assignments = playerAssignmentMap.get(player.id) || [];
+                  const uniqueTeamNames = Array.from(new Set(assignments.map((a) => a.teamName)));
+                  const multiStyle = getMultiHighlightStyle(player.id);
 
                   return (
                     <div
@@ -1320,6 +1541,8 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                       className={`group flex items-center justify-between gap-2.5 p-2 rounded-xl border cursor-grab active:cursor-grabbing transition-colors ${
                         isSelectedMove
                           ? 'bg-amber-400/20 border-amber-400'
+                          : multiStyle
+                          ? `${multiStyle.bg} ${multiStyle.border}`
                           : 'bg-black/60 hover:bg-white/5 border-white/10 hover:border-amber-400/40'
                       }`}
                     >
@@ -1341,13 +1564,24 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                           </div>
                         )}
                         <div className="min-w-0">
-                          <div className="text-xs font-bold text-white uppercase truncate">
-                            {player.name}
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-bold text-white uppercase truncate">
+                              {player.name}
+                            </span>
+                            {uniqueTeamNames.length > 1 && multiStyle && (
+                              <span className={`text-[10px] font-black ${multiStyle.text} shrink-0 tabular-nums`}>
+                                {uniqueTeamNames.length}x
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] text-slate-400 truncate">
                             <span className={getRoleColorClass(shortRole)}>{shortRole}</span>
                             <span className="mx-1">·</span>
-                            <span>{player.originTeam}</span>
+                            <span>
+                              {uniqueTeamNames.length > 0
+                                ? uniqueTeamNames.join(', ')
+                                : 'Sem Time'}
+                            </span>
                           </div>
                         </div>
                       </div>
@@ -1574,7 +1808,10 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                           setDragOverTeamAppend(null);
                           const playerId = dragPayload?.playerId || e.dataTransfer.getData('text/plain');
                           if (playerId && allPlayersMap.has(playerId)) {
-                            appendPlayerToTeam(playerId, team.id);
+                            appendPlayerToTeam(playerId, team.id, {
+                              sourceTeamId: dragPayload?.sourceTeamId,
+                              sourceSlotIdx: dragPayload?.sourceSlotIdx,
+                            });
                           }
                           setDragPayload(null);
                         }}
@@ -1613,7 +1850,11 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                                     assignPlayerToSlot(
                                       movingSelection.playerId,
                                       team.id,
-                                      slotIdx
+                                      slotIdx,
+                                      {
+                                        sourceTeamId: movingSelection.sourceTeamId,
+                                        sourceSlotIdx: movingSelection.sourceSlotIdx,
+                                      }
                                     );
                                     setMovingSelection(null);
                                   } else {
@@ -1663,6 +1904,16 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                           }
 
                           const shortRole = getShortRole(player.role, player.isCpt);
+                          const allPlayerAssignments = playerAssignmentMap.get(player.id) || [];
+                          const otherTeamNames = Array.from(
+                            new Set(
+                              allPlayerAssignments
+                                .filter((a) => a.teamId !== team.id)
+                                .map((a) => a.teamName)
+                            )
+                          );
+                          const multiStyle = getMultiHighlightStyle(player.id);
+                          const totalTeamsCount = otherTeamNames.length + 1;
 
                           return (
                             <div
@@ -1683,17 +1934,27 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                               onClick={() => {
                                 if (cleanPrintMode) return;
                                 if (movingSelection) {
-                                  assignPlayerToSlot(movingSelection.playerId, team.id, slotIdx);
+                                  assignPlayerToSlot(movingSelection.playerId, team.id, slotIdx, {
+                                    sourceTeamId: movingSelection.sourceTeamId,
+                                    sourceSlotIdx: movingSelection.sourceSlotIdx,
+                                  });
                                   setMovingSelection(null);
                                 }
                               }}
-                              className={`group h-12 px-2.5 rounded-lg border flex items-center justify-between gap-2 transition-colors ${
+                              title={
+                                otherTeamNames.length > 0
+                                  ? `${player.name} também está em: ${otherTeamNames.join(', ')}`
+                                  : player.name
+                              }
+                              className={`group min-h-[3rem] py-1.5 px-2.5 rounded-lg border flex items-center justify-between gap-2 transition-colors ${
                                 isHoveredDrag
                                   ? 'border-amber-400 bg-amber-400/20'
                                   : isMovingSource
                                   ? 'border-amber-400 bg-amber-400/15 ring-1 ring-amber-400'
                                   : movingSelection
                                   ? 'border-amber-400/40 bg-black/60 hover:bg-amber-400/15 cursor-pointer'
+                                  : multiStyle
+                                  ? `${multiStyle.border} ${multiStyle.bg}`
                                   : 'border-white/10 bg-black/50 hover:border-white/25'
                               } ${!cleanPrintMode && !movingSelection ? 'cursor-grab active:cursor-grabbing' : ''}`}
                             >
@@ -1723,8 +1984,17 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                                 )}
 
                                 <div className="min-w-0 flex-1">
-                                  <div className="text-xs font-black uppercase text-white truncate">
-                                    {player.name}
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-xs font-black uppercase text-white truncate">
+                                      {player.name}
+                                    </span>
+                                    {multiStyle && totalTeamsCount > 1 && (
+                                      <span
+                                        className={`text-[10px] font-black tabular-nums shrink-0 ${multiStyle.text}`}
+                                      >
+                                        {totalTeamsCount}x
+                                      </span>
+                                    )}
                                   </div>
                                   <div className="text-[11px] text-slate-400 truncate tabular-nums">
                                     <span className={`font-semibold ${getRoleColorClass(shortRole)}`}>
@@ -1734,8 +2004,14 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                                       <>
                                         <span className="mx-1">·</span>
                                         <span>{player.kills} K</span>
+                                      </>
+                                    )}
+                                    {otherTeamNames.length > 0 && multiStyle && (
+                                      <>
                                         <span className="mx-1">·</span>
-                                        <span>{player.avgDamage} dmg</span>
+                                        <span className={`font-semibold ${multiStyle.text}`}>
+                                          + {otherTeamNames.join(', ')}
+                                        </span>
                                       </>
                                     )}
                                   </div>
@@ -1762,14 +2038,22 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                                             }
                                       )
                                     }
-                                    title="Mover ou trocar com outro slot"
+                                    title={
+                                      transferMode === 'multi'
+                                        ? 'Adicionar este jogador em outro time'
+                                        : 'Mover ou trocar com outro slot'
+                                    }
                                     className={`p-1 rounded transition-colors ${
                                       isMovingSource
                                         ? 'bg-amber-400 text-black'
                                         : 'text-slate-500 hover:text-amber-300 hover:bg-white/5'
                                     }`}
                                   >
-                                    <ArrowLeftRight size={13} />
+                                    {transferMode === 'multi' ? (
+                                      <Copy size={13} />
+                                    ) : (
+                                      <ArrowLeftRight size={13} />
+                                    )}
                                   </button>
                                   <button
                                     type="button"
@@ -1787,7 +2071,7 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                                   <button
                                     type="button"
                                     onClick={() => removePlayerFromSlot(team.id, slotIdx)}
-                                    title="Remover do time (enviar para Sem Time)"
+                                    title="Remover deste time"
                                     className="p-1 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
                                   >
                                     <X size={13} />
@@ -1815,7 +2099,10 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                               const playerId =
                                 dragPayload?.playerId || e.dataTransfer.getData('text/plain');
                               if (playerId && allPlayersMap.has(playerId)) {
-                                appendPlayerToTeam(playerId, team.id);
+                                appendPlayerToTeam(playerId, team.id, {
+                                  sourceTeamId: dragPayload?.sourceTeamId,
+                                  sourceSlotIdx: dragPayload?.sourceSlotIdx,
+                                });
                               }
                               setDragPayload(null);
                             }}
@@ -1825,7 +2112,10 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                               type="button"
                               onClick={() => {
                                 if (movingSelection) {
-                                  appendPlayerToTeam(movingSelection.playerId, team.id);
+                                  appendPlayerToTeam(movingSelection.playerId, team.id, {
+                                    sourceTeamId: movingSelection.sourceTeamId,
+                                    sourceSlotIdx: movingSelection.sourceSlotIdx,
+                                  });
                                   setMovingSelection(null);
                                 } else {
                                   setSlotModalSearch('');
@@ -1887,12 +2177,12 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
 
           const filteredCandidates = baseList.filter((p) => {
             const q = slotModalSearch.trim().toLowerCase();
-            const assigned = playerAssignmentMap.get(p.id);
+            const assignments = playerAssignmentMap.get(p.id) || [];
             const matchSearch =
               !q ||
               p.name.toLowerCase().includes(q) ||
               p.originTeam.toLowerCase().includes(q) ||
-              (assigned && assigned.teamName.toLowerCase().includes(q)) ||
+              assignments.some((a) => a.teamName.toLowerCase().includes(q)) ||
               p.role.toLowerCase().includes(q);
             const matchRole = isRoleMatch(p, slotModalRole);
             return matchSearch && matchRole;
@@ -2014,23 +2304,23 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                     </div>
                   ) : (
                     filteredCandidates.map((player) => {
-                      const assigned = playerAssignmentMap.get(player.id);
-                      const isSameSlot =
-                        assigned?.teamId === slotModal.teamId &&
-                        assigned?.slotIdx === slotModal.slotIdx;
+                      const assignments = playerAssignmentMap.get(player.id) || [];
+                      const uniqueTeamNames = Array.from(new Set(assignments.map((a) => a.teamName)));
+                      const isInOtherTeams = assignments.some((a) => a.teamId !== slotModal.teamId);
+                      const isSameSlot = assignments.some(
+                        (a) => a.teamId === slotModal.teamId && a.slotIdx === slotModal.slotIdx
+                      );
                       const shortRole = getShortRole(player.role, player.isCpt);
+                      const multiStyle = getMultiHighlightStyle(player.id);
 
                       return (
-                        <button
+                        <div
                           key={player.id}
-                          type="button"
-                          onClick={() => {
-                            assignPlayerToSlot(player.id, slotModal.teamId, slotModal.slotIdx);
-                            setSlotModal(null);
-                          }}
                           className={`w-full text-left p-2.5 rounded-xl border flex items-center justify-between gap-3 transition-colors ${
                             isSameSlot
                               ? 'bg-amber-400/15 border-amber-400'
+                              : multiStyle
+                              ? `${multiStyle.bg} ${multiStyle.border}`
                               : 'bg-black/50 hover:bg-white/5 border-white/10 hover:border-amber-400/50'
                           }`}
                         >
@@ -2052,21 +2342,30 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                             )}
 
                             <div className="min-w-0">
-                              <div className="text-sm font-black uppercase text-white truncate">
-                                {player.name}
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-sm font-black uppercase text-white truncate">
+                                  {player.name}
+                                </span>
+                                {uniqueTeamNames.length > 1 && multiStyle && (
+                                  <span className={`text-[10px] font-black ${multiStyle.text}`}>
+                                    {uniqueTeamNames.length}x
+                                  </span>
+                                )}
                               </div>
                               <div className="text-xs text-slate-400 truncate">
                                 <span className={getRoleColorClass(shortRole)}>{shortRole}</span>
                                 <span className="mx-1.5">·</span>
                                 <span>
-                                  {assigned ? `Atual: ${assigned.teamName}` : 'Sem Time'}
+                                  {uniqueTeamNames.length > 0
+                                    ? `Em: ${uniqueTeamNames.join(', ')}`
+                                    : 'Sem Time'}
                                 </span>
                               </div>
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-3 shrink-0">
-                            <div className="text-right tabular-nums">
+                          <div className="flex items-center gap-2 shrink-0">
+                            <div className="text-right tabular-nums hidden sm:block mr-1">
                               <div className="text-xs font-bold text-amber-300">
                                 {player.kills} Abates
                               </div>
@@ -2074,15 +2373,56 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                                 {player.avgDamage} dmg médio
                               </div>
                             </div>
-                            <span className="px-3 py-1.5 rounded-lg bg-amber-400/15 text-amber-300 text-xs font-bold uppercase whitespace-nowrap">
-                              {isSameSlot
-                                ? 'Atual'
-                                : currentPlayer && assigned
-                                ? 'Trocar'
-                                : 'Escolher'}
-                            </span>
+
+                            {isSameSlot ? (
+                              <span className="px-3 py-1.5 rounded-lg bg-amber-400 text-black text-xs font-bold uppercase whitespace-nowrap">
+                                Atual
+                              </span>
+                            ) : isInOtherTeams ? (
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    assignPlayerToSlot(player.id, slotModal.teamId, slotModal.slotIdx, {
+                                      mode: 'multi',
+                                    });
+                                    setSlotModal(null);
+                                  }}
+                                  title="Adicionar neste time mantendo nos outros times"
+                                  className="px-3 py-1.5 rounded-lg bg-cyan-400/20 hover:bg-cyan-400 text-cyan-300 hover:text-black text-xs font-bold uppercase transition-colors whitespace-nowrap"
+                                >
+                                  + Multi
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    assignPlayerToSlot(player.id, slotModal.teamId, slotModal.slotIdx, {
+                                      mode: 'move',
+                                    });
+                                    setSlotModal(null);
+                                  }}
+                                  title="Mover removendo dos outros times"
+                                  className="px-3 py-1.5 rounded-lg bg-amber-400/15 hover:bg-amber-400 text-amber-300 hover:text-black text-xs font-bold uppercase transition-colors whitespace-nowrap"
+                                >
+                                  Mover
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  assignPlayerToSlot(player.id, slotModal.teamId, slotModal.slotIdx, {
+                                    mode: 'multi',
+                                  });
+                                  setSlotModal(null);
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-amber-400/15 hover:bg-amber-400 text-amber-300 hover:text-black text-xs font-bold uppercase transition-colors whitespace-nowrap"
+                              >
+                                Escolher
+                              </button>
+                            )}
                           </div>
-                        </button>
+                        </div>
                       );
                     })
                   )}
