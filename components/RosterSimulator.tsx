@@ -497,6 +497,7 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
     sourceSlotIdx: number | null;
   } | null>(null);
   const [dragOverSlot, setDragOverSlot] = useState<{ teamId: string; slotIdx: number } | null>(null);
+  const [dragOverTeamAppend, setDragOverTeamAppend] = useState<string | null>(null);
   const [dragOverPool, setDragOverPool] = useState<boolean>(false);
 
   // Click-to-move 2-step mode (great for mobile & quick transfers)
@@ -656,8 +657,12 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
       }
 
       const targetTeam = next.find((t) => t.id === targetTeamId);
-      if (!targetTeam || targetSlotIdx < 0 || targetSlotIdx >= targetTeam.slots.length) {
+      if (!targetTeam || targetSlotIdx < 0) {
         return prev;
+      }
+
+      while (targetTeam.slots.length <= targetSlotIdx) {
+        targetTeam.slots.push(null);
       }
 
       const displacedPlayerId = targetTeam.slots[targetSlotIdx];
@@ -677,6 +682,57 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
 
       return next;
     });
+  };
+
+  const appendPlayerToTeam = (playerId: string, targetTeamId: string) => {
+    setTeams((prev) => {
+      const next = prev.map((t) => ({ ...t, slots: [...t.slots] }));
+      const targetTeam = next.find((t) => t.id === targetTeamId);
+      if (!targetTeam) return prev;
+
+      // Already in target team -> noop
+      if (targetTeam.slots.includes(playerId)) return prev;
+
+      // Remove from source slot if coming from another team
+      for (const t of next) {
+        const idx = t.slots.findIndex((id) => id === playerId);
+        if (idx !== -1) {
+          t.slots[idx] = null;
+          break;
+        }
+      }
+
+      // Fill first empty slot or append a new slot automatically
+      const emptyIdx = targetTeam.slots.findIndex((id) => id === null);
+      if (emptyIdx !== -1) {
+        targetTeam.slots[emptyIdx] = playerId;
+      } else {
+        targetTeam.slots.push(playerId);
+      }
+
+      return next;
+    });
+  };
+
+  const addSlotToTeam = (teamId: string) => {
+    setTeams((prev) =>
+      prev.map((t) => {
+        if (t.id !== teamId || t.slots.length >= 12) return t;
+        return { ...t, slots: [...t.slots, null] };
+      })
+    );
+  };
+
+  const removeEmptySlotFromTeam = (teamId: string, slotIdx: number) => {
+    setTeams((prev) =>
+      prev.map((t) => {
+        if (t.id !== teamId || t.slots.length <= 4) return t;
+        if (t.slots[slotIdx] !== null) return t;
+        const slots = [...t.slots];
+        slots.splice(slotIdx, 1);
+        return { ...t, slots };
+      })
+    );
   };
 
   const removePlayerFromSlot = (teamId: string, slotIdx: number) => {
@@ -1486,9 +1542,12 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                         )}
                       </div>
 
-                      {/* TEAM STATUS LINE (only quiet text when renamed/modified) */}
-                      {hasTransfers && (
-                        <div className="px-3.5 py-1.5 bg-black/30 border-b border-white/5 text-[11px] text-amber-300/90 flex items-center justify-between">
+                      {/* TEAM STATUS LINE (hidden in clean print & PNG export) */}
+                      {!cleanPrintMode && hasTransfers && (
+                        <div
+                          data-html2canvas-ignore="true"
+                          className="px-3.5 py-1.5 bg-black/30 border-b border-white/5 text-[11px] text-amber-300/90 flex items-center justify-between no-print"
+                        >
                           <span>
                             {team.isCustom
                               ? 'Time criado na simulação'
@@ -1503,28 +1562,51 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                         </div>
                       )}
 
-                      {/* PLAYER SLOTS */}
-                      <div className="p-3 space-y-2 flex-1">
+                      {/* TEAM HEADER DROP TARGET HINT */}
+                      <div
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          setDragOverTeamAppend(team.id);
+                        }}
+                        onDragLeave={() => setDragOverTeamAppend(null)}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          setDragOverTeamAppend(null);
+                          const playerId = dragPayload?.playerId || e.dataTransfer.getData('text/plain');
+                          if (playerId && allPlayersMap.has(playerId)) {
+                            appendPlayerToTeam(playerId, team.id);
+                          }
+                          setDragPayload(null);
+                        }}
+                        className={`p-3 space-y-2 flex-1 transition-colors ${
+                          dragOverTeamAppend === team.id ? 'bg-amber-400/5' : ''
+                        }`}
+                      >
                         {team.slots.map((playerId, slotIdx) => {
                           const player = playerId ? allPlayersMap.get(playerId) : undefined;
+                          if (cleanPrintMode && !player && slotIdx >= 4) {
+                            return null;
+                          }
+
                           const isHoveredDrag =
                             dragOverSlot?.teamId === team.id && dragOverSlot?.slotIdx === slotIdx;
                           const isMovingSource =
                             movingSelection?.sourceTeamId === team.id &&
                             movingSelection?.sourceSlotIdx === slotIdx;
-                          const isTransferIn =
-                            player &&
-                            (team.isCustom ||
-                              (team.originalName &&
-                                normalize(player.originTeam) !== normalize(team.originalName)));
 
                           if (!player) {
                             return (
                               <div
                                 key={`${team.id}_slot_${slotIdx}`}
-                                onDragOver={(e) => onSlotDragOver(e, team.id, slotIdx)}
+                                onDragOver={(e) => {
+                                  e.stopPropagation();
+                                  onSlotDragOver(e, team.id, slotIdx);
+                                }}
                                 onDragLeave={() => setDragOverSlot(null)}
-                                onDrop={(e) => onSlotDrop(e, team.id, slotIdx)}
+                                onDrop={(e) => {
+                                  e.stopPropagation();
+                                  onSlotDrop(e, team.id, slotIdx);
+                                }}
                                 onClick={() => {
                                   if (cleanPrintMode) return;
                                   if (movingSelection) {
@@ -1541,7 +1623,7 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                                     setSlotModal({ teamId: team.id, slotIdx });
                                   }
                                 }}
-                                className={`h-12 px-3 rounded-lg border border-dashed flex items-center justify-between text-xs transition-colors ${
+                                className={`h-12 px-3 rounded-lg border border-dashed flex items-center justify-between gap-2 text-xs transition-colors ${
                                   cleanPrintMode
                                     ? 'border-white/10 bg-black/20 text-slate-600'
                                     : isHoveredDrag
@@ -1551,14 +1633,31 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                                     : 'border-white/15 bg-black/30 hover:border-amber-400/50 hover:bg-white/5 text-slate-500 hover:text-slate-300 cursor-pointer'
                                 }`}
                               >
-                                <span className="font-medium">
+                                <span className="font-medium truncate">
                                   {movingSelection
                                     ? `Soltar aqui (Slot ${slotIdx + 1})`
                                     : cleanPrintMode
                                     ? `Vaga ${slotIdx + 1}`
                                     : `+ Selecionar Slot ${slotIdx + 1}`}
                                 </span>
-                                {!cleanPrintMode && <Plus size={14} className="shrink-0" />}
+                                {!cleanPrintMode && (
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    {team.slots.length > 4 && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          removeEmptySlotFromTeam(team.id, slotIdx);
+                                        }}
+                                        title="Remover slot vazio"
+                                        className="p-1 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/10"
+                                      >
+                                        <X size={12} />
+                                      </button>
+                                    )}
+                                    <Plus size={14} />
+                                  </div>
+                                )}
                               </div>
                             );
                           }
@@ -1572,9 +1671,15 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                               onDragStart={(e) =>
                                 onSlotDragStart(e, player.id, team.id, slotIdx)
                               }
-                              onDragOver={(e) => onSlotDragOver(e, team.id, slotIdx)}
+                              onDragOver={(e) => {
+                                e.stopPropagation();
+                                onSlotDragOver(e, team.id, slotIdx);
+                              }}
                               onDragLeave={() => setDragOverSlot(null)}
-                              onDrop={(e) => onSlotDrop(e, team.id, slotIdx)}
+                              onDrop={(e) => {
+                                e.stopPropagation();
+                                onSlotDrop(e, team.id, slotIdx);
+                              }}
                               onClick={() => {
                                 if (cleanPrintMode) return;
                                 if (movingSelection) {
@@ -1589,8 +1694,6 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                                   ? 'border-amber-400 bg-amber-400/15 ring-1 ring-amber-400'
                                   : movingSelection
                                   ? 'border-amber-400/40 bg-black/60 hover:bg-amber-400/15 cursor-pointer'
-                                  : isTransferIn
-                                  ? 'border-emerald-500/40 bg-emerald-500/10'
                                   : 'border-white/10 bg-black/50 hover:border-white/25'
                               } ${!cleanPrintMode && !movingSelection ? 'cursor-grab active:cursor-grabbing' : ''}`}
                             >
@@ -1620,15 +1723,8 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                                 )}
 
                                 <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="text-xs font-black uppercase text-white truncate">
-                                      {player.name}
-                                    </span>
-                                    {isTransferIn && (
-                                      <span className="text-[10px] font-bold text-emerald-300 shrink-0">
-                                        ex-{player.originTeam}
-                                      </span>
-                                    )}
+                                  <div className="text-xs font-black uppercase text-white truncate">
+                                    {player.name}
                                   </div>
                                   <div className="text-[11px] text-slate-400 truncate tabular-nums">
                                     <span className={`font-semibold ${getRoleColorClass(shortRole)}`}>
@@ -1701,6 +1797,69 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                             </div>
                           );
                         })}
+
+                        {/* EXPAND TEAM SLOTS / DROP TO ADD MORE PLAYERS */}
+                        {!cleanPrintMode && team.slots.length < 12 && (
+                          <div
+                            data-html2canvas-ignore="true"
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setDragOverTeamAppend(team.id);
+                            }}
+                            onDragLeave={() => setDragOverTeamAppend(null)}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setDragOverTeamAppend(null);
+                              const playerId =
+                                dragPayload?.playerId || e.dataTransfer.getData('text/plain');
+                              if (playerId && allPlayersMap.has(playerId)) {
+                                appendPlayerToTeam(playerId, team.id);
+                              }
+                              setDragPayload(null);
+                            }}
+                            className="pt-1 flex items-center gap-1.5 no-print"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (movingSelection) {
+                                  appendPlayerToTeam(movingSelection.playerId, team.id);
+                                  setMovingSelection(null);
+                                } else {
+                                  setSlotModalSearch('');
+                                  setSlotModalRole('ALL');
+                                  setSlotModalScope('all');
+                                  setSlotModal({ teamId: team.id, slotIdx: team.slots.length });
+                                }
+                              }}
+                              className={`flex-1 py-1.5 px-2.5 rounded-lg border border-dashed text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                                dragOverTeamAppend === team.id
+                                  ? 'border-amber-400 bg-amber-400/15 text-amber-200'
+                                  : 'border-white/15 bg-black/25 hover:border-amber-400/50 hover:text-amber-300 text-slate-400'
+                              }`}
+                            >
+                              <UserPlus size={12} />
+                              <span>
+                                {movingSelection
+                                  ? 'Adicionar neste time'
+                                  : dragOverTeamAppend === team.id
+                                  ? 'Soltar para adicionar no time'
+                                  : 'Adicionar mais jogador'}
+                              </span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => addSlotToTeam(team.id)}
+                              title="Adicionar mais 1 slot vazio neste time"
+                              className="py-1.5 px-2.5 rounded-lg border border-white/10 bg-black/30 hover:bg-white/5 hover:border-white/25 text-[11px] font-bold text-slate-300 transition-colors whitespace-nowrap"
+                            >
+                              + Slot
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
@@ -1902,10 +2061,6 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
                                 <span>
                                   {assigned ? `Atual: ${assigned.teamName}` : 'Sem Time'}
                                 </span>
-                                {assigned &&
-                                  normalize(player.originTeam) !== normalize(assigned.teamName) && (
-                                    <span className="text-slate-500"> (Orig: {player.originTeam})</span>
-                                  )}
                               </div>
                             </div>
                           </div>
@@ -1992,25 +2147,36 @@ export const RosterSimulator: React.FC<RosterSimulatorProps> = ({ data }) => {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold uppercase text-slate-400 mb-1">
-                    Quantidade de Slots
+                    Quantidade de Slots (até 12)
                   </label>
-                  <div className="flex gap-1.5">
-                    {[4, 5, 6].map((cnt) => (
-                      <button
-                        key={cnt}
-                        type="button"
-                        onClick={() =>
-                          setTeamEditorModal({ ...teamEditorModal, slotCount: cnt })
-                        }
-                        className={`flex-1 py-2 rounded-xl text-xs font-bold border transition-colors ${
-                          teamEditorModal.slotCount === cnt
-                            ? 'bg-amber-400 text-black border-amber-400'
-                            : 'bg-black/50 text-slate-300 border-white/10 hover:border-white/25'
-                        }`}
-                      >
-                        {cnt} Slots
-                      </button>
-                    ))}
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTeamEditorModal({
+                          ...teamEditorModal,
+                          slotCount: Math.max(1, teamEditorModal.slotCount - 1),
+                        })
+                      }
+                      className="px-3 py-2 rounded-xl text-xs font-bold border border-white/10 bg-black/50 hover:bg-white/5 text-slate-200"
+                    >
+                      -
+                    </button>
+                    <span className="flex-1 text-center py-2 rounded-xl text-xs font-black bg-amber-400 text-black tabular-nums">
+                      {teamEditorModal.slotCount} Slots
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTeamEditorModal({
+                          ...teamEditorModal,
+                          slotCount: Math.min(12, teamEditorModal.slotCount + 1),
+                        })
+                      }
+                      className="px-3 py-2 rounded-xl text-xs font-bold border border-white/10 bg-black/50 hover:bg-white/5 text-slate-200"
+                    >
+                      +
+                    </button>
                   </div>
                 </div>
 
