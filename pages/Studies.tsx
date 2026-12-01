@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Map as MapIcon, Trash2, Crosshair, ZoomIn, ZoomOut, Move, LogIn, LogOut, X, Download, Upload, Tv, Play, Plus, ExternalLink, Youtube, Film, Info, Shield, BarChart2, Trophy, Flame, Target, Layers, ListOrdered, TrendingUp, User, Users, Search, Award, Swords, LayoutGrid, ArrowUpDown, MapPin, HeartPulse, AlertTriangle, Crown } from 'lucide-react';
+import { Map as MapIcon, Trash2, Crosshair, ZoomIn, ZoomOut, Move, LogIn, LogOut, X, Download, Upload, Tv, Play, Plus, ExternalLink, Youtube, Film, Info, Shield, BarChart2, Trophy, Flame, Target, Layers, ListOrdered, TrendingUp, User, Users, Search, Award, Swords, LayoutGrid, ArrowUpDown, ArrowLeftRight, MapPin, HeartPulse, AlertTriangle, Crown } from 'lucide-react';
 import { doc, setDoc, onSnapshot } from 'firebase/firestore';
 import { db, auth, isFirebasePlaceholder } from '../firebase';
 import { OperationType, handleFirestoreError } from '../utils/firestoreError';
@@ -15,6 +15,7 @@ import { FastMapView } from '../components/FastMapView';
 import { HeatmapOverlay, HeatmapPaletteType } from '../components/HeatmapOverlay';
 import { RushDuosAnalysis } from '../components/RushDuosAnalysis';
 import { CaptainDraftStudy } from '../components/CaptainDraftStudy';
+import { RosterSimulator } from '../components/RosterSimulator';
 
 const MAPS = MAPS_CONFIG.map(m => ({ id: m.id, name: m.name, url: m.url }));
 
@@ -72,12 +73,19 @@ interface SafePoint {
     count: number;
 }
 
+export type StudiesTab = 'safe' | 'revives' | 'fights' | 'dangers' | 'weapons' | 'duos' | 'draft' | 'rosters' | 'mapstream';
+
 interface StudiesProps {
     data?: DashboardData;
+    initialTab?: StudiesTab;
 }
 
-const Studies: React.FC<StudiesProps> = ({ data }) => {
-    const [activeMainTab, setActiveMainTab] = useState<'safe' | 'revives' | 'fights' | 'dangers' | 'weapons' | 'duos' | 'draft' | 'mapstream'>('safe');
+const Studies: React.FC<StudiesProps> = ({ data, initialTab = 'safe' }) => {
+    const [activeMainTab, setActiveMainTab] = useState<StudiesTab>(initialTab);
+
+    useEffect(() => {
+        setActiveMainTab(initialTab);
+    }, [initialTab]);
 
     // Safe Studies State
     const [selectedMap, setSelectedMap] = useState(MAPS[0]);
@@ -663,6 +671,17 @@ const Studies: React.FC<StudiesProps> = ({ data }) => {
                         </span>
                     </button>
                     <button
+                        onClick={() => setActiveMainTab('rosters')}
+                        className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-5 py-3 rounded-xl text-xs font-black uppercase tracking-widest whitespace-nowrap transition-all ${
+                            activeMainTab === 'rosters'
+                            ? 'bg-yellow-500 text-black font-black shadow-lg shadow-yellow-500/20 scale-[1.02]'
+                            : 'text-gray-400 hover:text-white hover:bg-white/5'
+                        }`}
+                    >
+                        <ArrowLeftRight size={16} className={activeMainTab === 'rosters' ? 'text-black' : 'text-amber-400'} />
+                        Simulador de Elencos
+                    </button>
+                    <button
                         onClick={() => setActiveMainTab('mapstream')}
                         className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-5 py-3 rounded-xl text-xs font-black uppercase tracking-widest whitespace-nowrap transition-all ${
                             activeMainTab === 'mapstream'
@@ -996,6 +1015,13 @@ const Studies: React.FC<StudiesProps> = ({ data }) => {
             {activeMainTab === 'draft' && data && (
                 <div className="animate-in fade-in duration-300">
                     <CaptainDraftStudy data={data} />
+                </div>
+            )}
+
+            {/* TAB 8: SIMULADOR DE ELENCOS */}
+            {activeMainTab === 'rosters' && data && (
+                <div className="animate-in fade-in duration-300">
+                    <RosterSimulator data={data} />
                 </div>
             )}
 

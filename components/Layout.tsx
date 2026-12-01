@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Users, Shield, Skull, RefreshCw, Menu, X, 
   Printer, Download, Settings, Map as MapIcon, Calendar, 
   Image as ImageIcon, Presentation as PresentationIcon, 
-  ChevronLeft, ChevronRight, Activity, Sparkles, Trophy
+  ChevronLeft, ChevronRight, Activity, Sparkles, Trophy, ArrowLeftRight
 } from 'lucide-react';
 import { CSV_URLS, LOGO_URL } from '../constants';
 import { AppConfig, DashboardData } from '../types';
@@ -52,6 +52,7 @@ const Layout: React.FC<LayoutProps> = ({ children, onRefresh, loading, lastUpdat
     { name: 'Cronograma', path: '/cronograma', icon: <Calendar size={20} /> },
     { name: 'Jogadores', path: '/players', icon: <Users size={20} /> },
     { name: 'Times', path: '/teams', icon: <Shield size={20} /> },
+    { name: 'Simulador', path: '/simulador', icon: <ArrowLeftRight size={20} /> },
     { name: 'Killfeed', path: '/killfeed', icon: <Skull size={20} /> },
     { name: 'Estudos', path: '/estudos', icon: <MapIcon size={20} /> },
     { name: 'Banners', path: '/banners', icon: <ImageIcon size={20} /> },

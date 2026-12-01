@@ -52,7 +52,8 @@ const AppContent: React.FC<{ data: DashboardData; loadData: () => void }> = ({ d
           <Route path="/players" element={<Players data={data} />} />
           <Route path="/teams" element={<Teams data={data} />} />
           <Route path="/killfeed" element={<KillFeedPage data={data} />} />
-          <Route path="/estudos" element={<Studies data={data} />} />
+          <Route path="/estudos" element={<Studies data={data} initialTab="safe" />} />
+          <Route path="/simulador" element={<Studies data={data} initialTab="rosters" />} />
           <Route path="/banners" element={<Banners data={data} />} />
           <Route path="/slides" element={<Presentation data={data} />} />
           <Route path="/apresentacao" element={<Presentation data={data} />} />
