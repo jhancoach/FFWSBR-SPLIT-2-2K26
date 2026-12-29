@@ -44,7 +44,9 @@ interface ReportBuilderProps {
 
 const SECTION_META: Array<{ key: DossierSectionKey; label: string }> = [
   { key: 'overview', label: 'Estatísticas Gerais' },
+  { key: 'rankings', label: 'Classificações' },
   { key: 'characters', label: 'Personagens' },
+  { key: 'killfeed', label: 'Killfeed & Armas' },
   { key: 'maps', label: 'Mapas & Partidas' },
   { key: 'charts', label: 'Gráficos de Linha' },
   { key: 'matches', label: 'Tabela Partida a Partida' },
@@ -109,7 +111,9 @@ const ReportBuilder: React.FC<ReportBuilderProps> = ({ data }) => {
   const [selectedMap, setSelectedMap] = useState<string>('ALL');
   const [sections, setSections] = useState<DossierSectionToggle>({
     overview: true,
+    rankings: true,
     characters: true,
+    killfeed: true,
     maps: true,
     charts: true,
     matches: true,
@@ -448,7 +452,7 @@ const ReportBuilder: React.FC<ReportBuilderProps> = ({ data }) => {
               Dossiê PDF & Slides
             </h1>
             <p className="text-xs text-slate-400 mt-0.5">
-              Estatísticas gerais · Personagens com métricas · Desempenho por mapa e partidas · Gráficos de linha com rótulos visíveis · Tabela partida a partida
+              Estatísticas · Classificações · Personagens · Killfeed, armas, vítimas, algozes e safes · Mapas · Gráficos com rótulos · Partida a partida
             </p>
           </div>
 

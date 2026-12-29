@@ -3,6 +3,10 @@ import {
   ResponsiveContainer,
   LineChart,
   Line,
+  BarChart,
+  Bar,
+  Cell,
+  Legend,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -22,6 +26,8 @@ import {
   TeamMatchReportRow,
   PlayerMapReportBlock,
   TeamMapReportBlock,
+  KillfeedReportBundle,
+  ChampionshipRankRow,
 } from '../utils/reportDataUtils';
 import { Shield, User } from 'lucide-react';
 
@@ -30,14 +36,18 @@ export type DossierLayoutMode = 'pdf' | 'slides';
 
 export type DossierSectionKey =
   | 'overview'
+  | 'rankings'
   | 'characters'
+  | 'killfeed'
   | 'maps'
   | 'charts'
   | 'matches';
 
 export interface DossierSectionToggle {
   overview: boolean;
+  rankings: boolean;
   characters: boolean;
+  killfeed: boolean;
   maps: boolean;
   charts: boolean;
   matches: boolean;
@@ -800,6 +810,669 @@ const TeamCharTable: React.FC<{
 // =========================================================================
 // BUILD ALL DOSSIER PAGES FOR A PLAYER
 // =========================================================================
+// =========================================================================
+// SHARED: CHAMPIONSHIP RANKINGS PAGES
+// =========================================================================
+const appendRankingPages = (
+  pages: Array<{ id: string; section: DossierSectionKey; title: string; subtitle: string; content: React.ReactNode }>,
+  rankings: ChampionshipRankRow[],
+  entityKind: 'player' | 'team',
+  entityName: string,
+  palette: Palette,
+  isSlides: boolean
+) => {
+  if (!rankings || rankings.length === 0) return;
+
+  const prefix = entityKind === 'player' ? 'p' : 't';
+  const top5Count = rankings.filter(r => r.rank <= 5).length;
+  const top10Count = rankings.filter(r => r.rank <= 10).length;
+  const bestRank = [...rankings].sort((a, b) => a.rank - b.rank)[0];
+
+  const rowsPerPage = isSlides ? 11 : 17;
+  const chunks = chunkArray(rankings, rowsPerPage);
+
+  chunks.forEach((chunk, ci) => {
+    pages.push({
+      id: `${prefix}-rankings-${ci}`,
+      section: 'rankings',
+      title: `Classificações no Campeonato${chunks.length > 1 ? ` (${ci + 1}/${chunks.length})` : ''}`,
+      subtitle: `Posição de ${entityName} em cada indicador da competição`,
+      content: (
+        <div className="flex flex-col gap-3 h-full">
+          {ci === 0 && (
+            <div className="grid grid-cols-4 gap-2.5 shrink-0">
+              <KpiCell
+                palette={palette}
+                highlight
+                label="Melhor Colocação"
+                value={`#${bestRank.rank}`}
+                sub={`${bestRank.metric} (${bestRank.valueDisplay})`}
+              />
+              <KpiCell
+                palette={palette}
+                label="Indicadores no Top 5"
+                value={`${top5Count}`}
+                sub={`de ${rankings.length} quesitos avaliados`}
+              />
+              <KpiCell
+                palette={palette}
+                label="Indicadores no Top 10"
+                value={`${top10Count}`}
+                sub={`${Math.round((top10Count / rankings.length) * 100)}% dos quesitos`}
+              />
+              <KpiCell
+                palette={palette}
+                label={entityKind === 'player' ? 'Total de Atletas' : 'Total de Equipes'}
+                value={rankings[0].total}
+                sub="Base geral do campeonato"
+              />
+            </div>
+          )}
+
+          <div className="flex-1 min-h-0 overflow-hidden">
+            <table className="w-full text-left border-collapse" style={{ fontSize: 10 }}>
+              <thead>
+                <tr style={{ backgroundColor: palette.tableHeadBg, color: palette.textSoft, borderBottom: `1px solid ${palette.border}` }}>
+                  <th className="py-1.5 px-2.5 font-semibold">Indicador do Campeonato</th>
+                  <th className="py-1.5 px-2 font-semibold text-right">Valor</th>
+                  <th className="py-1.5 px-2 font-semibold text-center">Posição</th>
+                  <th className="py-1.5 px-2.5 font-semibold" style={{ width: '28%' }}>Percentil</th>
+                  <th className="py-1.5 px-2 font-semibold">Líder (#1)</th>
+                  <th className="py-1.5 px-2 font-semibold text-right">Marca do Líder</th>
+                </tr>
+              </thead>
+              <tbody>
+                {chunk.map((r, idx) => {
+                  const isPodium = r.rank <= 3;
+                  const isTop10 = r.rank <= 10;
+                  const rankColor = isPodium ? palette.accent : isTop10 ? palette.positive : palette.text;
+                  return (
+                    <tr
+                      key={r.metric}
+                      style={{
+                        backgroundColor: idx % 2 === 1 ? palette.rowAlt : 'transparent',
+                        borderBottom: `1px solid ${palette.border}`,
+                      }}
+                    >
+                      <td className="py-1.5 px-2.5 font-semibold" style={{ color: palette.text }}>{r.metric}</td>
+                      <td className="py-1.5 px-2 text-right tabular-nums font-bold" style={{ color: palette.accent }}>{r.valueDisplay}</td>
+                      <td className="py-1.5 px-2 text-center tabular-nums font-bold" style={{ color: rankColor }}>
+                        #{r.rank} <span className="font-normal text-[9px]" style={{ color: palette.textSoft }}>/ {r.total}</span>
+                      </td>
+                      <td className="py-1.5 px-2.5">
+                        <div className="flex items-center gap-2">
+                          <div className="flex-1 h-2 rounded-full overflow-hidden" style={{ backgroundColor: palette.barTrack }}>
+                            <div
+                              className="h-full rounded-full"
+                              style={{
+                                width: `${Math.max(4, r.percentile)}%`,
+                                backgroundColor: isPodium ? palette.accent : isTop10 ? palette.positive : '#64748b',
+                              }}
+                            />
+                          </div>
+                          <span className="tabular-nums text-[9.5px] w-9 text-right" style={{ color: palette.textMuted }}>
+                            {r.percentile}%
+                          </span>
+                        </div>
+                      </td>
+                      <td className="py-1.5 px-2 truncate max-w-[140px]" style={{ color: palette.textMuted }}>{r.leaderName}</td>
+                      <td className="py-1.5 px-2 text-right tabular-nums" style={{ color: palette.textSoft }}>{r.leaderValueDisplay}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ),
+    });
+  });
+};
+
+// =========================================================================
+// SHARED: KILLFEED ANALYTICS PAGES
+// =========================================================================
+const appendKillfeedPages = (
+  pages: Array<{ id: string; section: DossierSectionKey; title: string; subtitle: string; content: React.ReactNode }>,
+  kf: KillfeedReportBundle,
+  entityKind: 'player' | 'team',
+  entityName: string,
+  palette: Palette,
+  isSlides: boolean
+) => {
+  const prefix = entityKind === 'player' ? 'p' : 't';
+  const topWeaponKilled = kf.weaponsKilled[0];
+  const topTypeKilled = kf.weaponTypesKilled[0];
+  const topWeaponDied = kf.weaponsDiedTo[0];
+
+  // PAGE 1: Killfeed Summary + Top Weapons Killed Chart + Weapon Types Chart
+  const topWeaponsChart = kf.weaponsKilled.slice(0, 8);
+  const topTypesChart = kf.weaponTypesKilled.slice(0, 8);
+
+  pages.push({
+    id: `${prefix}-kf-weapons`,
+    section: 'killfeed',
+    title: 'Killfeed · Armas & Tipos de Armas',
+    subtitle: `Arsenal usado por ${entityName} nas eliminações`,
+    content: (
+      <div className="flex flex-col gap-3 h-full">
+        <div className="grid grid-cols-5 gap-2.5 shrink-0">
+          <KpiCell palette={palette} highlight label="Abates (Killfeed)" value={kf.totalKills} sub={`${kf.weaponsKilled.length} armas usadas`} />
+          <KpiCell palette={palette} label="Mortes (Killfeed)" value={kf.totalDeaths} sub={`${kf.weaponsDiedTo.length} armas algozes`} />
+          <KpiCell palette={palette} label="K/D (Killfeed)" value={kf.kd.toFixed(2)} sub={kf.totalKills >= kf.totalDeaths ? 'Saldo positivo' : 'Saldo negativo'} />
+          <KpiCell palette={palette} highlight label="Arma #1 (Abates)" value={topWeaponKilled ? topWeaponKilled.name : '—'} sub={topWeaponKilled ? `${topWeaponKilled.kills} kills (${topWeaponKilled.killPct.toFixed(1)}%)` : 'Sem registros'} />
+          <KpiCell palette={palette} label="Tipo #1 (Abates)" value={topTypeKilled ? topTypeKilled.tipo : '—'} sub={topTypeKilled ? `${topTypeKilled.kills} kills (${topTypeKilled.killPct.toFixed(1)}%)` : 'Sem registros'} />
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 flex-1 min-h-0">
+          {/* Chart: Armas que mais abateu */}
+          <div className="flex flex-col p-3.5 rounded-lg min-h-0" style={{ backgroundColor: palette.surface, border: `1px solid ${palette.border}` }}>
+            <h4 className="text-[12px] font-bold mb-1.5 shrink-0" style={{ color: palette.text }}>
+              Armas que mais abateu (Top 8)
+            </h4>
+            <div className="flex-1 min-h-0">
+              {topWeaponsChart.length === 0 ? (
+                <div className="h-full flex items-center justify-center text-xs" style={{ color: palette.textSoft }}>Sem abates no Killfeed</div>
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={topWeaponsChart} layout="vertical" margin={{ top: 4, right: 44, left: 6, bottom: 4 }}>
+                    <CartesianGrid stroke={palette.gridStroke} strokeDasharray="3 3" horizontal={false} />
+                    <XAxis type="number" hide domain={[0, Math.max(2, Math.ceil((topWeaponsChart[0]?.kills || 1) * 1.2))]} />
+                    <YAxis type="category" dataKey="name" width={88} tick={{ fill: palette.textMuted, fontSize: 10, fontWeight: 600 }} tickLine={false} axisLine={false} />
+                    <Tooltip
+                      contentStyle={{ backgroundColor: palette.pageBg, border: `1px solid ${palette.border}`, borderRadius: 8, fontSize: 11, color: palette.text }}
+                      formatter={(val: unknown) => [`${val} abates`, 'Kills']}
+                    />
+                    <Bar dataKey="kills" radius={[0, 4, 4, 0]} isAnimationActive={false}>
+                      {topWeaponsChart.map((entry, idx) => (
+                        <Cell key={idx} fill={entry.color || palette.accent} />
+                      ))}
+                      <LabelList
+                        dataKey="kills"
+                        position="right"
+                        formatter={(v: unknown) => `${v}`}
+                        style={{ fill: palette.text, fontSize: 10.5, fontWeight: 700 }}
+                      />
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
+            </div>
+          </div>
+
+          {/* Chart: Tipos de Armas que mais abateu */}
+          <div className="flex flex-col p-3.5 rounded-lg min-h-0" style={{ backgroundColor: palette.surface, border: `1px solid ${palette.border}` }}>
+            <h4 className="text-[12px] font-bold mb-1.5 shrink-0" style={{ color: palette.text }}>
+              Tipos de Armas que mais abateu
+            </h4>
+            <div className="flex-1 min-h-0">
+              {topTypesChart.length === 0 ? (
+                <div className="h-full flex items-center justify-center text-xs" style={{ color: palette.textSoft }}>Sem abates no Killfeed</div>
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={topTypesChart} layout="vertical" margin={{ top: 4, right: 54, left: 6, bottom: 4 }}>
+                    <CartesianGrid stroke={palette.gridStroke} strokeDasharray="3 3" horizontal={false} />
+                    <XAxis type="number" hide domain={[0, Math.max(2, Math.ceil((topTypesChart[0]?.kills || 1) * 1.25))]} />
+                    <YAxis type="category" dataKey="tipo" width={92} tick={{ fill: palette.textMuted, fontSize: 10, fontWeight: 600 }} tickLine={false} axisLine={false} />
+                    <Tooltip
+                      contentStyle={{ backgroundColor: palette.pageBg, border: `1px solid ${palette.border}`, borderRadius: 8, fontSize: 11, color: palette.text }}
+                      formatter={(val: unknown) => [`${val} abates`, 'Kills']}
+                    />
+                    <Bar dataKey="kills" radius={[0, 4, 4, 0]} isAnimationActive={false}>
+                      {topTypesChart.map((entry, idx) => (
+                        <Cell key={idx} fill={entry.color || palette.accent} />
+                      ))}
+                      <LabelList
+                        dataKey="kills"
+                        position="right"
+                        formatter={(v: unknown) => {
+                          const n = Number(v);
+                          const pct = kf.totalKills > 0 ? Math.round((n / kf.totalKills) * 100) : 0;
+                          return `${n} (${pct}%)`;
+                        }}
+                        style={{ fill: palette.text, fontSize: 10, fontWeight: 700 }}
+                      />
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Compact table of weapon types */}
+        <div className="shrink-0">
+          <table className="w-full text-left border-collapse" style={{ fontSize: 9.5 }}>
+            <thead>
+              <tr style={{ backgroundColor: palette.tableHeadBg, color: palette.textSoft, borderBottom: `1px solid ${palette.border}` }}>
+                <th className="py-1 px-2">Tipo de Arma</th>
+                <th className="py-1 px-2 text-right">Abates</th>
+                <th className="py-1 px-2 text-right">% Abates</th>
+                <th className="py-1 px-2 text-right">Mortes</th>
+                <th className="py-1 px-2 text-right">% Mortes</th>
+                <th className="py-1 px-2">Principais Armas do Tipo</th>
+              </tr>
+            </thead>
+            <tbody>
+              {kf.weaponTypesKilled.slice(0, isSlides ? 5 : 7).map((t, idx) => (
+                <tr key={t.tipo} style={{ backgroundColor: idx % 2 === 1 ? palette.rowAlt : 'transparent', borderBottom: `1px solid ${palette.border}` }}>
+                  <td className="py-1 px-2 font-bold">
+                    <span className="inline-block w-2 h-2 rounded-sm mr-1.5" style={{ backgroundColor: t.color }} />
+                    {t.label}
+                  </td>
+                  <td className="py-1 px-2 text-right tabular-nums font-bold" style={{ color: palette.accent }}>{t.kills}</td>
+                  <td className="py-1 px-2 text-right tabular-nums">{t.killPct.toFixed(1)}%</td>
+                  <td className="py-1 px-2 text-right tabular-nums" style={{ color: palette.negative }}>{t.deaths}</td>
+                  <td className="py-1 px-2 text-right tabular-nums">{t.deathPct.toFixed(1)}%</td>
+                  <td className="py-1 px-2 truncate max-w-[260px]" style={{ color: palette.textMuted }}>{t.topWeapons}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    ),
+  });
+
+  // PAGE 2: Ranking de armas que mais morreu + Ranking completo de armas e abates com cada
+  const matrixPerPage = isSlides ? 11 : 15;
+  const matrixChunks = chunkArray(kf.allWeaponsMatrix, matrixPerPage);
+  const diedList = kf.weaponsDiedTo.slice(0, isSlides ? 10 : 14);
+
+  pages.push({
+    id: `${prefix}-kf-weapon-rank-died`,
+    section: 'killfeed',
+    title: 'Killfeed · Ranking de Armas (Abates x Mortes)',
+    subtitle: `Armas que mais morreu (Top: ${topWeaponDied ? `${topWeaponDied.name} - ${topWeaponDied.deaths}x` : '—'}) e ranking completo`,
+    content: (
+      <div className="grid grid-cols-2 gap-4 h-full">
+        {/* Left: Ranking de armas e abates com cada */}
+        <div className="flex flex-col min-h-0">
+          <h4 className="text-[11.5px] font-bold mb-1.5 shrink-0" style={{ color: palette.text }}>
+            Ranking de Armas e Abates com Cada ({kf.weaponsKilled.length})
+          </h4>
+          <div className="flex-1 min-h-0 overflow-hidden">
+            <table className="w-full text-left border-collapse" style={{ fontSize: 9.5 }}>
+              <thead>
+                <tr style={{ backgroundColor: palette.tableHeadBg, color: palette.textSoft, borderBottom: `1px solid ${palette.border}` }}>
+                  <th className="py-1.5 px-1.5">#</th>
+                  <th className="py-1.5 px-1.5">Arma</th>
+                  <th className="py-1.5 px-1.5">Tipo</th>
+                  <th className="py-1.5 px-1.5 text-right">Abates</th>
+                  <th className="py-1.5 px-1.5 text-right">%</th>
+                  <th className="py-1.5 px-1.5 text-right">Mortes</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(kf.weaponsKilled.slice(0, isSlides ? 11 : 16)).map((w, idx) => (
+                  <tr key={w.name} style={{ backgroundColor: idx % 2 === 1 ? palette.rowAlt : 'transparent', borderBottom: `1px solid ${palette.border}` }}>
+                    <td className="py-1 px-1.5 tabular-nums" style={{ color: palette.textSoft }}>{idx + 1}</td>
+                    <td className="py-1 px-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <SafeImg src={w.img} alt={w.name} fallbackText={w.name} palette={palette} className="w-7 h-4" />
+                        <span className="font-semibold truncate max-w-[105px]">{w.name}</span>
+                      </div>
+                    </td>
+                    <td className="py-1 px-1.5 text-[8.5px]" style={{ color: w.color }}>{w.tipo}</td>
+                    <td className="py-1 px-1.5 text-right tabular-nums font-bold" style={{ color: palette.accent }}>{w.kills}</td>
+                    <td className="py-1 px-1.5 text-right tabular-nums">{w.killPct.toFixed(1)}%</td>
+                    <td className="py-1 px-1.5 text-right tabular-nums" style={{ color: w.deaths > 0 ? palette.negative : palette.textSoft }}>{w.deaths}</td>
+                  </tr>
+                ))}
+                {kf.weaponsKilled.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="py-6 text-center text-xs" style={{ color: palette.textSoft }}>Sem abates registrados</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Right: Ranking de armas que mais morreu */}
+        <div className="flex flex-col min-h-0">
+          <h4 className="text-[11.5px] font-bold mb-1.5 shrink-0" style={{ color: palette.text }}>
+            Ranking de Armas que Mais Morreu ({kf.weaponsDiedTo.length})
+          </h4>
+          <div className="flex-1 min-h-0 overflow-hidden">
+            <table className="w-full text-left border-collapse" style={{ fontSize: 9.5 }}>
+              <thead>
+                <tr style={{ backgroundColor: palette.tableHeadBg, color: palette.textSoft, borderBottom: `1px solid ${palette.border}` }}>
+                  <th className="py-1.5 px-1.5">#</th>
+                  <th className="py-1.5 px-1.5">Arma</th>
+                  <th className="py-1.5 px-1.5">Tipo</th>
+                  <th className="py-1.5 px-1.5 text-right">Mortes</th>
+                  <th className="py-1.5 px-1.5 text-right">%</th>
+                  <th className="py-1.5 px-1.5 text-right">Abates</th>
+                </tr>
+              </thead>
+              <tbody>
+                {diedList.map((w, idx) => (
+                  <tr key={w.name} style={{ backgroundColor: idx % 2 === 1 ? palette.rowAlt : 'transparent', borderBottom: `1px solid ${palette.border}` }}>
+                    <td className="py-1 px-1.5 tabular-nums" style={{ color: palette.textSoft }}>{idx + 1}</td>
+                    <td className="py-1 px-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <SafeImg src={w.img} alt={w.name} fallbackText={w.name} palette={palette} className="w-7 h-4" />
+                        <span className="font-semibold truncate max-w-[105px]">{w.name}</span>
+                      </div>
+                    </td>
+                    <td className="py-1 px-1.5 text-[8.5px]" style={{ color: w.color }}>{w.tipo}</td>
+                    <td className="py-1 px-1.5 text-right tabular-nums font-bold" style={{ color: palette.negative }}>{w.deaths}</td>
+                    <td className="py-1 px-1.5 text-right tabular-nums">{w.deathPct.toFixed(1)}%</td>
+                    <td className="py-1 px-1.5 text-right tabular-nums" style={{ color: w.kills > 0 ? palette.accent : palette.textSoft }}>{w.kills}</td>
+                  </tr>
+                ))}
+                {diedList.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="py-6 text-center text-xs" style={{ color: palette.textSoft }}>Sem mortes registradas</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    ),
+  });
+
+  // Extra matrix pages if there are more weapons beyond the top summary
+  if (kf.allWeaponsMatrix.length > (isSlides ? 11 : 16)) {
+    matrixChunks.slice(1).forEach((chunk, ci) => {
+      pages.push({
+        id: `${prefix}-kf-matrix-${ci}`,
+        section: 'killfeed',
+        title: `Killfeed · Lista Completa de Armas (cont. ${ci + 2})`,
+        subtitle: 'Abates e mortes por arma',
+        content: (
+          <table className="w-full text-left border-collapse" style={{ fontSize: 10 }}>
+            <thead>
+              <tr style={{ backgroundColor: palette.tableHeadBg, color: palette.textSoft, borderBottom: `1px solid ${palette.border}` }}>
+                <th className="py-1.5 px-2">Arma</th>
+                <th className="py-1.5 px-2">Tipo</th>
+                <th className="py-1.5 px-2 text-right">Abates</th>
+                <th className="py-1.5 px-2 text-right">% Abates</th>
+                <th className="py-1.5 px-2 text-right">Mortes</th>
+                <th className="py-1.5 px-2 text-right">% Mortes</th>
+                <th className="py-1.5 px-2 text-right">Saldo</th>
+              </tr>
+            </thead>
+            <tbody>
+              {chunk.map((w, idx) => (
+                <tr key={w.name} style={{ backgroundColor: idx % 2 === 1 ? palette.rowAlt : 'transparent', borderBottom: `1px solid ${palette.border}` }}>
+                  <td className="py-1.5 px-2">
+                    <div className="flex items-center gap-2">
+                      <SafeImg src={w.img} alt={w.name} fallbackText={w.name} palette={palette} className="w-8 h-4" />
+                      <span className="font-semibold">{w.name}</span>
+                    </div>
+                  </td>
+                  <td className="py-1.5 px-2" style={{ color: w.color }}>{w.tipo}</td>
+                  <td className="py-1.5 px-2 text-right tabular-nums font-bold" style={{ color: palette.accent }}>{w.kills}</td>
+                  <td className="py-1.5 px-2 text-right tabular-nums">{w.killPct.toFixed(1)}%</td>
+                  <td className="py-1.5 px-2 text-right tabular-nums" style={{ color: palette.negative }}>{w.deaths}</td>
+                  <td className="py-1.5 px-2 text-right tabular-nums">{w.deathPct.toFixed(1)}%</td>
+                  <td className="py-1.5 px-2 text-right tabular-nums font-semibold" style={{ color: w.kills - w.deaths >= 0 ? palette.positive : palette.negative }}>
+                    {w.kills - w.deaths >= 0 ? `+${w.kills - w.deaths}` : w.kills - w.deaths}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ),
+      });
+    });
+  }
+
+  // PAGE 3: Jogadores que mais abateu vs Jogadores que mais matou o selecionado
+  const oppMax = isSlides ? 10 : 14;
+  pages.push({
+    id: `${prefix}-kf-opponents`,
+    section: 'killfeed',
+    title: 'Killfeed · Vítimas & Algozes',
+    subtitle: 'Jogadores que mais abateu e jogadores que mais eliminaram',
+    content: (
+      <div className="grid grid-cols-2 gap-4 h-full">
+        {/* Top Victims */}
+        <div className="flex flex-col min-h-0">
+          <h4 className="text-[12px] font-bold mb-1.5 shrink-0" style={{ color: palette.positive }}>
+            Jogadores que Mais Abateu ({kf.topVictims.length} diferentes)
+          </h4>
+          <table className="w-full text-left border-collapse" style={{ fontSize: 9.5 }}>
+            <thead>
+              <tr style={{ backgroundColor: palette.tableHeadBg, color: palette.textSoft, borderBottom: `1px solid ${palette.border}` }}>
+                <th className="py-1.5 px-1.5">#</th>
+                <th className="py-1.5 px-1.5">Vítima</th>
+                <th className="py-1.5 px-1.5">Equipe</th>
+                <th className="py-1.5 px-1.5 text-right">Abates</th>
+                <th className="py-1.5 px-1.5 text-right">%</th>
+                <th className="py-1.5 px-1.5">Arma principal</th>
+              </tr>
+            </thead>
+            <tbody>
+              {kf.topVictims.slice(0, oppMax).map((v, idx) => (
+                <tr key={v.name} style={{ backgroundColor: idx % 2 === 1 ? palette.rowAlt : 'transparent', borderBottom: `1px solid ${palette.border}` }}>
+                  <td className="py-1 px-1.5 tabular-nums" style={{ color: palette.textSoft }}>{idx + 1}</td>
+                  <td className="py-1 px-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <SafeImg src={v.img} alt={v.name} fallbackText={v.name} palette={palette} className="w-5 h-5" round />
+                      <span className="font-bold truncate max-w-[95px]">{v.name}</span>
+                    </div>
+                  </td>
+                  <td className="py-1 px-1.5">
+                    <div className="flex items-center gap-1 text-[8.5px]" style={{ color: palette.textMuted }}>
+                      {v.teamImg && <SafeImg src={v.teamImg} alt={v.team} fallbackText={v.team} palette={palette} className="w-3.5 h-3.5" />}
+                      <span className="truncate max-w-[65px]">{v.team}</span>
+                    </div>
+                  </td>
+                  <td className="py-1 px-1.5 text-right tabular-nums font-bold" style={{ color: palette.accent }}>{v.count}</td>
+                  <td className="py-1 px-1.5 text-right tabular-nums">{v.pct.toFixed(1)}%</td>
+                  <td className="py-1 px-1.5 truncate max-w-[85px]" style={{ color: palette.textMuted }}>{v.topWeapon}</td>
+                </tr>
+              ))}
+              {kf.topVictims.length === 0 && (
+                <tr><td colSpan={6} className="py-6 text-center text-xs" style={{ color: palette.textSoft }}>Sem vítimas registradas</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Top Killers (Algozes) */}
+        <div className="flex flex-col min-h-0">
+          <h4 className="text-[12px] font-bold mb-1.5 shrink-0" style={{ color: palette.negative }}>
+            Jogadores que Mais Mataram {entityKind === 'player' ? 'o Atleta' : 'a Equipe'} ({kf.topKillers.length} diferentes)
+          </h4>
+          <table className="w-full text-left border-collapse" style={{ fontSize: 9.5 }}>
+            <thead>
+              <tr style={{ backgroundColor: palette.tableHeadBg, color: palette.textSoft, borderBottom: `1px solid ${palette.border}` }}>
+                <th className="py-1.5 px-1.5">#</th>
+                <th className="py-1.5 px-1.5">Algoz</th>
+                <th className="py-1.5 px-1.5">Equipe</th>
+                <th className="py-1.5 px-1.5 text-right">Mortes</th>
+                <th className="py-1.5 px-1.5 text-right">%</th>
+                <th className="py-1.5 px-1.5">Arma principal</th>
+              </tr>
+            </thead>
+            <tbody>
+              {kf.topKillers.slice(0, oppMax).map((k, idx) => (
+                <tr key={k.name} style={{ backgroundColor: idx % 2 === 1 ? palette.rowAlt : 'transparent', borderBottom: `1px solid ${palette.border}` }}>
+                  <td className="py-1 px-1.5 tabular-nums" style={{ color: palette.textSoft }}>{idx + 1}</td>
+                  <td className="py-1 px-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <SafeImg src={k.img} alt={k.name} fallbackText={k.name} palette={palette} className="w-5 h-5" round />
+                      <span className="font-bold truncate max-w-[95px]">{k.name}</span>
+                    </div>
+                  </td>
+                  <td className="py-1 px-1.5">
+                    <div className="flex items-center gap-1 text-[8.5px]" style={{ color: palette.textMuted }}>
+                      {k.teamImg && <SafeImg src={k.teamImg} alt={k.team} fallbackText={k.team} palette={palette} className="w-3.5 h-3.5" />}
+                      <span className="truncate max-w-[65px]">{k.team}</span>
+                    </div>
+                  </td>
+                  <td className="py-1 px-1.5 text-right tabular-nums font-bold" style={{ color: palette.negative }}>{k.count}</td>
+                  <td className="py-1 px-1.5 text-right tabular-nums">{k.pct.toFixed(1)}%</td>
+                  <td className="py-1 px-1.5 truncate max-w-[85px]" style={{ color: palette.textMuted }}>{k.topWeapon}</td>
+                </tr>
+              ))}
+              {kf.topKillers.length === 0 && (
+                <tr><td colSpan={6} className="py-6 text-center text-xs" style={{ color: palette.textSoft }}>Sem algozes registrados</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    ),
+  });
+
+  // PAGE 4: Abates & Mortes em cada Safe
+  const maxSafeVal = Math.max(2, ...kf.safeStats.flatMap(s => [s.kills, s.deaths]));
+  pages.push({
+    id: `${prefix}-kf-safes`,
+    section: 'killfeed',
+    title: 'Killfeed · Abates & Mortes por Safe',
+    subtitle: 'Desempenho em combate por fase de fechamento',
+    content: (
+      <div className="flex flex-col gap-3 h-full">
+        {/* Safe quick strip */}
+        <div className="grid grid-cols-6 gap-2 shrink-0">
+          {kf.safeStats.slice(0, 6).map(s => (
+            <div key={s.safe} className="p-2.5 rounded-lg" style={{ backgroundColor: palette.surface, border: `1px solid ${palette.border}` }}>
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-[11px] font-bold" style={{ fontFamily: "'Rajdhani', sans-serif", color: palette.text }}>{s.safe}</span>
+                {s.img && <SafeImg src={s.img} alt={s.safe} fallbackText={s.safe} palette={palette} className="w-4 h-4" />}
+              </div>
+              <div className="flex items-baseline justify-between text-[10px] tabular-nums">
+                <span style={{ color: palette.positive }}><strong>{s.kills}</strong> K</span>
+                <span style={{ color: palette.negative }}><strong>{s.deaths}</strong> M</span>
+              </div>
+              <div className="text-[9px] tabular-nums mt-0.5" style={{ color: palette.textSoft }}>
+                K/D {s.kd.toFixed(2)} · {s.killPct.toFixed(0)}%K
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Grouped Bar Chart with always-visible labels */}
+        <div className="flex-1 min-h-0 p-3.5 rounded-lg flex flex-col" style={{ backgroundColor: palette.surface, border: `1px solid ${palette.border}` }}>
+          <h4 className="text-[12px] font-bold mb-1 shrink-0" style={{ color: palette.text }}>
+            Comparativo Abates vs Mortes por Safe
+          </h4>
+          <div className="flex-1 min-h-0">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={kf.safeStats} margin={{ top: 24, right: 20, left: -10, bottom: 6 }}>
+                <CartesianGrid stroke={palette.gridStroke} strokeDasharray="3 3" vertical={false} />
+                <XAxis dataKey="safe" stroke={palette.textSoft} tick={{ fill: palette.textMuted, fontSize: 11, fontWeight: 600 }} tickLine={false} axisLine={{ stroke: palette.border }} />
+                <YAxis stroke={palette.textSoft} tick={{ fill: palette.textSoft, fontSize: 10 }} domain={[0, Math.ceil(maxSafeVal * 1.25)]} allowDecimals={false} tickLine={false} axisLine={false} />
+                <Tooltip
+                  contentStyle={{ backgroundColor: palette.pageBg, border: `1px solid ${palette.border}`, borderRadius: 8, fontSize: 11, color: palette.text }}
+                />
+                <Legend wrapperStyle={{ fontSize: 11 }} />
+                <Bar name="Abates" dataKey="kills" fill="#22c55e" radius={[4, 4, 0, 0]} isAnimationActive={false}>
+                  <LabelList dataKey="kills" position="top" offset={6} style={{ fill: palette.text, fontSize: 10.5, fontWeight: 700 }} />
+                </Bar>
+                <Bar name="Mortes" dataKey="deaths" fill="#ef4444" radius={[4, 4, 0, 0]} isAnimationActive={false}>
+                  <LabelList dataKey="deaths" position="top" offset={6} style={{ fill: palette.text, fontSize: 10.5, fontWeight: 700 }} />
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        {/* Detailed Table per Safe */}
+        <div className="shrink-0">
+          <table className="w-full text-left border-collapse" style={{ fontSize: 10 }}>
+            <thead>
+              <tr style={{ backgroundColor: palette.tableHeadBg, color: palette.textSoft, borderBottom: `1px solid ${palette.border}` }}>
+                <th className="py-1.5 px-2.5">Fase / Safe</th>
+                <th className="py-1.5 px-2 text-right">Abates</th>
+                <th className="py-1.5 px-2 text-right">% dos Abates</th>
+                <th className="py-1.5 px-2 text-right">Mortes</th>
+                <th className="py-1.5 px-2 text-right">% das Mortes</th>
+                <th className="py-1.5 px-2 text-right">Saldo (K - M)</th>
+                <th className="py-1.5 px-2 text-right">K/D na Safe</th>
+              </tr>
+            </thead>
+            <tbody>
+              {kf.safeStats.map((s, idx) => {
+                const diff = s.kills - s.deaths;
+                return (
+                  <tr key={s.safe} style={{ backgroundColor: idx % 2 === 1 ? palette.rowAlt : 'transparent', borderBottom: `1px solid ${palette.border}` }}>
+                    <td className="py-1.5 px-2.5 font-bold">{s.safe}</td>
+                    <td className="py-1.5 px-2 text-right tabular-nums font-bold" style={{ color: palette.positive }}>{s.kills}</td>
+                    <td className="py-1.5 px-2 text-right tabular-nums">{s.killPct.toFixed(1)}%</td>
+                    <td className="py-1.5 px-2 text-right tabular-nums font-bold" style={{ color: palette.negative }}>{s.deaths}</td>
+                    <td className="py-1.5 px-2 text-right tabular-nums">{s.deathPct.toFixed(1)}%</td>
+                    <td className="py-1.5 px-2 text-right tabular-nums font-semibold" style={{ color: diff >= 0 ? palette.positive : palette.negative }}>
+                      {diff >= 0 ? `+${diff}` : diff}
+                    </td>
+                    <td className="py-1.5 px-2 text-right tabular-nums font-bold" style={{ color: palette.accent }}>{s.kd.toFixed(2)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    ),
+  });
+
+  // PAGE 5+: Event Log (capped to latest 60 events so team PDFs stay crisp and fast)
+  if (kf.events.length > 0) {
+    const logSlice = kf.events.slice(-60);
+    const eventsPerPage = isSlides ? 11 : 17;
+    const evChunks = chunkArray(logSlice, eventsPerPage);
+    evChunks.forEach((chunk, ci) => {
+      pages.push({
+        id: `${prefix}-kf-log-${ci}`,
+        section: 'killfeed',
+        title: `Killfeed · Registro de Eventos (${ci + 1}/${evChunks.length})`,
+        subtitle: kf.events.length > 60 ? `Últimos 60 de ${kf.events.length} eventos registrados` : `${kf.events.length} eventos registrados`,
+        content: (
+          <table className="w-full text-left border-collapse" style={{ fontSize: 9.2 }}>
+            <thead>
+              <tr style={{ backgroundColor: palette.tableHeadBg, color: palette.textSoft, borderBottom: `1px solid ${palette.border}` }}>
+                <th className="py-1.5 px-1.5">Partida</th>
+                <th className="py-1.5 px-1.5">Mapa</th>
+                <th className="py-1.5 px-1.5">Safe</th>
+                <th className="py-1.5 px-1.5">Tempo</th>
+                <th className="py-1.5 px-1.5">Evento</th>
+                <th className="py-1.5 px-1.5">Atacante</th>
+                <th className="py-1.5 px-1.5">Arma</th>
+                <th className="py-1.5 px-1.5">Vítima</th>
+              </tr>
+            </thead>
+            <tbody>
+              {chunk.map((ev, idx) => (
+                <tr key={idx} style={{ backgroundColor: idx % 2 === 1 ? palette.rowAlt : 'transparent', borderBottom: `1px solid ${palette.border}` }}>
+                  <td className="py-1 px-1.5 font-semibold whitespace-nowrap">{ev.matchLabel}</td>
+                  <td className="py-1 px-1.5 truncate max-w-[75px]">{ev.map}</td>
+                  <td className="py-1 px-1.5 whitespace-nowrap" style={{ color: palette.textMuted }}>{ev.safe}</td>
+                  <td className="py-1 px-1.5 tabular-nums whitespace-nowrap" style={{ color: palette.textSoft }}>{ev.tempo || '—'}</td>
+                  <td className="py-1 px-1.5 font-bold whitespace-nowrap" style={{ color: ev.isKillByTarget ? palette.positive : palette.negative }}>
+                    {ev.isKillByTarget ? 'Abate' : 'Morte'}
+                  </td>
+                  <td className="py-1 px-1.5 truncate max-w-[130px]">
+                    <span className="font-semibold">{ev.killer}</span>
+                    {ev.killerTeam && <span className="text-[8.5px] ml-1" style={{ color: palette.textSoft }}>({ev.killerTeam})</span>}
+                  </td>
+                  <td className="py-1 px-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <SafeImg src={ev.weaponImg} alt={ev.weapon} fallbackText={ev.weapon} palette={palette} className="w-6 h-3.5" />
+                      <span className="truncate max-w-[80px]">{ev.weapon}</span>
+                    </div>
+                  </td>
+                  <td className="py-1 px-1.5 truncate max-w-[130px]">
+                    <span className="font-semibold">{ev.victim}</span>
+                    {ev.victimTeam && <span className="text-[8.5px] ml-1" style={{ color: palette.textSoft }}>({ev.victimTeam})</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ),
+      });
+    });
+  }
+};
+
 export const buildPlayerDossierPages = (
   report: PlayerReportData,
   options: {
@@ -1372,6 +2045,16 @@ export const buildPlayerDossierPages = (
     });
   }
 
+  // 6. CHAMPIONSHIP RANKINGS
+  if (sections.rankings) {
+    appendRankingPages(pages, report.rankings, 'player', report.name, palette, isSlides);
+  }
+
+  // 7. KILLFEED (Weapons, Types, Died-To, Victims, Killers, Safes, Event Log)
+  if (sections.killfeed) {
+    appendKillfeedPages(pages, report.killfeed, 'player', report.name, palette, isSlides);
+  }
+
   const totalPages = pages.length;
   return pages.map((p, idx) => ({
     id: p.id,
@@ -1903,6 +2586,16 @@ export const buildTeamDossierPages = (
         ),
       });
     });
+  }
+
+  // 6. TEAM CHAMPIONSHIP RANKINGS
+  if (sections.rankings) {
+    appendRankingPages(pages, report.rankings, 'team', report.name, palette, isSlides);
+  }
+
+  // 7. TEAM KILLFEED (Weapons, Types, Died-To, Victims, Killers, Safes, Event Log)
+  if (sections.killfeed) {
+    appendKillfeedPages(pages, report.killfeed, 'team', report.name, palette, isSlides);
   }
 
   const totalPages = pages.length;

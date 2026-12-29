@@ -2,6 +2,7 @@ import { DashboardData, PlayerData, MatchDetails, CharacterData } from '../types
 import { findTeamLogo } from './teamUtils';
 import { findDimImg } from './skillImages';
 import { isSameTeam } from './characterUtils';
+import { getWeaponInfo, getCategoryConfig } from './weaponUtils';
 
 export interface LoadoutSnapshot {
   hab1: string;
@@ -164,8 +165,96 @@ export interface PlayerReportData {
   maps: PlayerMapReportBlock[];
   matches: PlayerMatchReportRow[];
   indicators: IndicatorDef[];
+  killfeed: KillfeedReportBundle;
+  rankings: ChampionshipRankRow[];
   availableRounds: string[];
   availableMaps: string[];
+}
+
+export interface KillfeedWeaponRow {
+  name: string;
+  tipo: string;
+  color: string;
+  img?: string;
+  kills: number;
+  killPct: number;
+  deaths: number;
+  deathPct: number;
+}
+
+export interface KillfeedWeaponTypeRow {
+  tipo: string;
+  label: string;
+  color: string;
+  kills: number;
+  killPct: number;
+  deaths: number;
+  deathPct: number;
+  topWeapons: string;
+}
+
+export interface KillfeedOpponentRow {
+  name: string;
+  team: string;
+  teamImg?: string;
+  img?: string;
+  count: number;
+  pct: number;
+  topWeapon: string;
+  topWeaponImg?: string;
+}
+
+export interface KillfeedSafeRow {
+  safe: string;
+  safeNum: number;
+  img?: string;
+  kills: number;
+  killPct: number;
+  deaths: number;
+  deathPct: number;
+  kd: number;
+}
+
+export interface KillfeedEventRow {
+  rd: string;
+  q: string;
+  matchLabel: string;
+  map: string;
+  safe: string;
+  tempo: string;
+  killer: string;
+  killerTeam: string;
+  victim: string;
+  victimTeam: string;
+  weapon: string;
+  weaponTipo: string;
+  weaponImg?: string;
+  isKillByTarget: boolean;
+}
+
+export interface KillfeedReportBundle {
+  totalKills: number;
+  totalDeaths: number;
+  kd: number;
+  weaponsKilled: KillfeedWeaponRow[];
+  weaponsDiedTo: KillfeedWeaponRow[];
+  allWeaponsMatrix: KillfeedWeaponRow[];
+  weaponTypesKilled: KillfeedWeaponTypeRow[];
+  weaponTypesDiedTo: KillfeedWeaponTypeRow[];
+  topVictims: KillfeedOpponentRow[];
+  topKillers: KillfeedOpponentRow[];
+  safeStats: KillfeedSafeRow[];
+  events: KillfeedEventRow[];
+}
+
+export interface ChampionshipRankRow {
+  metric: string;
+  valueDisplay: string;
+  rank: number;
+  total: number;
+  leaderName: string;
+  leaderValueDisplay: string;
+  percentile: number;
 }
 
 export interface TeamMatchPlayerLine {
@@ -333,6 +422,8 @@ export interface TeamReportData {
   maps: TeamMapReportBlock[];
   matches: TeamMatchReportRow[];
   indicators: IndicatorDef[];
+  killfeed: KillfeedReportBundle;
+  rankings: ChampionshipRankRow[];
   availableRounds: string[];
   availableMaps: string[];
 }
@@ -823,9 +914,569 @@ export const buildPlayerReportData = (
     maps,
     matches,
     indicators: PLAYER_INDICATORS,
+    killfeed: buildKillfeedBundle(data, new Set([targetNorm]), filters),
+    rankings: buildPlayerChampionshipRankings(data, targetNorm),
     availableRounds,
     availableMaps,
   };
+};
+
+// =========================================================================
+// KILLFEED BUNDLE (Armas, Tipos, Vítimas, Algozes, Safes e Log de Eventos)
+// =========================================================================
+const buildPlayerTeamLookup = (data: DashboardData): Map<string, string> => {
+  const latestMap = new Map<string, { team: string; rdNum: number; qNum: number }>();
+  (data.players || []).forEach(p => {
+    if (!p.PLAYER || !p.TIME) return;
+    const k = normText(p.PLAYER);
+    const rdNum = Number(cleanDigits(p.RD)) || 0;
+    const qNum = Number(cleanDigits(p.Q || p.S)) || 0;
+    const cur = latestMap.get(k);
+    if (!cur || rdNum > cur.rdNum || (rdNum === cur.rdNum && qNum >= cur.qNum)) {
+      latestMap.set(k, { team: p.TIME.trim(), rdNum, qNum });
+    }
+  });
+  (data.characters || []).forEach(c => {
+    if (!c.Player || !c.Time) return;
+    const k = normText(c.Player);
+    if (!latestMap.has(k)) {
+      latestMap.set(k, { team: c.Time.trim(), rdNum: 0, qNum: 0 });
+    }
+  });
+  const out = new Map<string, string>();
+  latestMap.forEach((v, k) => out.set(k, v.team));
+  return out;
+};
+
+const parseSafeNumber = (raw?: string): { num: number; label: string } => {
+  if (!raw || !raw.trim()) return { num: 0, label: 'N/A' };
+  const digits = cleanDigits(raw);
+  if (digits) {
+    const num = parseInt(digits, 10);
+    if (num >= 1 && num <= 10) return { num, label: `Safe ${num}` };
+  }
+  const clean = raw.trim().toUpperCase();
+  return { num: 99, label: clean };
+};
+
+export const buildKillfeedBundle = (
+  data: DashboardData,
+  targetPlayerNorms: Set<string>,
+  filters: ReportFilterOptions = {}
+): KillfeedReportBundle => {
+  const playerTeamMap = buildPlayerTeamLookup(data);
+  const teamsRef = data.teamsReference || [];
+  const safeImgs = data.safes || [];
+
+  const weaponAgg = new Map<string, { name: string; tipo: string; color: string; img?: string; kills: number; deaths: number }>();
+  const typeAgg = new Map<string, { tipo: string; label: string; color: string; kills: number; deaths: number; weapons: Map<string, number> }>();
+  const victimAgg = new Map<string, { name: string; count: number; weapons: Map<string, { name: string; img?: string; count: number }> }>();
+  const killerAgg = new Map<string, { name: string; count: number; weapons: Map<string, { name: string; img?: string; count: number }> }>();
+  const safeAgg = new Map<number, { safe: string; safeNum: number; kills: number; deaths: number; img?: string }>();
+  const events: KillfeedEventRow[] = [];
+
+  // Seed Safe 1..6 so charts always show complete progression cleanly
+  for (let s = 1; s <= 6; s++) {
+    const sImg = findDimImg(safeImgs, `Safe ${s}`) || findDimImg(safeImgs, String(s));
+    safeAgg.set(s, { safe: `Safe ${s}`, safeNum: s, kills: 0, deaths: 0, img: sImg });
+  }
+
+  let totalKills = 0;
+  let totalDeaths = 0;
+
+  (data.killFeed || []).forEach(k => {
+    if (filters.round && filters.round !== 'ALL') {
+      if (cleanDigits(k.RD) !== cleanDigits(filters.round)) return;
+    }
+    if (filters.map && filters.map !== 'ALL') {
+      if ((k.MAPA || '').trim().toUpperCase() !== filters.map.trim().toUpperCase()) return;
+    }
+
+    const killerName = (k.PLAYER || '').trim();
+    const victimName = (k.VITIMA || '').trim();
+    const killerNorm = normText(killerName);
+    const victimNorm = normText(victimName);
+
+    const isKillerTarget = killerNorm !== '' && targetPlayerNorms.has(killerNorm);
+    const isVictimTarget = victimNorm !== '' && targetPlayerNorms.has(victimNorm);
+
+    if (!isKillerTarget && !isVictimTarget) return;
+
+    const rawWeapon = (k.ARMA || 'OUTROS').trim();
+    const wInfo = getWeaponInfo(rawWeapon, data.weapons);
+    const wName = (wInfo.name || rawWeapon).toUpperCase();
+    const wKey = normText(wName) || 'outros';
+    const wTipo = wInfo.tipo || 'OUTROS';
+    const tConfig = getCategoryConfig(wTipo);
+    const tKey = normText(wTipo) || 'outros';
+
+    const ensureWeapon = () => {
+      if (!weaponAgg.has(wKey)) {
+        weaponAgg.set(wKey, {
+          name: wName,
+          tipo: wTipo,
+          color: tConfig.color || '#f59e0b',
+          img: wInfo.img,
+          kills: 0,
+          deaths: 0,
+        });
+      }
+      return weaponAgg.get(wKey)!;
+    };
+
+    const ensureType = () => {
+      if (!typeAgg.has(tKey)) {
+        typeAgg.set(tKey, {
+          tipo: wTipo,
+          label: tConfig.label || wTipo,
+          color: tConfig.color || '#f59e0b',
+          kills: 0,
+          deaths: 0,
+          weapons: new Map(),
+        });
+      }
+      return typeAgg.get(tKey)!;
+    };
+
+    const safeParsed = parseSafeNumber(k.SAFE);
+    const ensureSafe = () => {
+      const sNum = safeParsed.num || 0;
+      if (!safeAgg.has(sNum)) {
+        const sImg = findDimImg(safeImgs, safeParsed.label) || findDimImg(safeImgs, k.SAFE || '');
+        safeAgg.set(sNum, { safe: safeParsed.label, safeNum: sNum, kills: 0, deaths: 0, img: sImg });
+      }
+      return safeAgg.get(sNum)!;
+    };
+
+    const rdRaw = cleanDigits(k.RD) || (k.RD || '').trim() || '1';
+    const qRaw = cleanDigits(k.Q) || (k.Q || '').trim() || '1';
+    const mapClean = (k.MAPA || 'N/A').trim().toUpperCase();
+    const killerTeam = playerTeamMap.get(killerNorm) || '';
+    const victimTeam = playerTeamMap.get(victimNorm) || '';
+
+    if (isKillerTarget && victimNorm && !isVictimTarget) {
+      totalKills += 1;
+      ensureWeapon().kills += 1;
+      const tEntry = ensureType();
+      tEntry.kills += 1;
+      tEntry.weapons.set(wName, (tEntry.weapons.get(wName) || 0) + 1);
+      ensureSafe().kills += 1;
+
+      const vEntry = victimAgg.get(victimNorm) || { name: victimName, count: 0, weapons: new Map() };
+      vEntry.count += 1;
+      const vw = vEntry.weapons.get(wKey) || { name: wName, img: wInfo.img, count: 0 };
+      vw.count += 1;
+      vEntry.weapons.set(wKey, vw);
+      victimAgg.set(victimNorm, vEntry);
+
+      events.push({
+        rd: rdRaw,
+        q: qRaw,
+        matchLabel: `R${rdRaw} Q${qRaw}`,
+        map: mapClean,
+        safe: safeParsed.label,
+        tempo: (k.Tempo || '').trim(),
+        killer: killerName,
+        killerTeam,
+        victim: victimName,
+        victimTeam,
+        weapon: wName,
+        weaponTipo: wTipo,
+        weaponImg: wInfo.img,
+        isKillByTarget: true,
+      });
+    } else if (isVictimTarget && !isKillerTarget) {
+      totalDeaths += 1;
+      ensureWeapon().deaths += 1;
+      ensureType().deaths += 1;
+      ensureSafe().deaths += 1;
+
+      const kLabel = killerName || 'GÁS / AMBIENTE';
+      const kEntryKey = killerNorm || 'gas_ambiente';
+      const kEntry = killerAgg.get(kEntryKey) || { name: kLabel, count: 0, weapons: new Map() };
+      kEntry.count += 1;
+      const kw = kEntry.weapons.get(wKey) || { name: wName, img: wInfo.img, count: 0 };
+      kw.count += 1;
+      kEntry.weapons.set(wKey, kw);
+      killerAgg.set(kEntryKey, kEntry);
+
+      events.push({
+        rd: rdRaw,
+        q: qRaw,
+        matchLabel: `R${rdRaw} Q${qRaw}`,
+        map: mapClean,
+        safe: safeParsed.label,
+        tempo: (k.Tempo || '').trim(),
+        killer: kLabel,
+        killerTeam,
+        victim: victimName,
+        victimTeam,
+        weapon: wName,
+        weaponTipo: wTipo,
+        weaponImg: wInfo.img,
+        isKillByTarget: false,
+      });
+    }
+  });
+
+  const kDenom = totalKills || 1;
+  const dDenom = totalDeaths || 1;
+
+  const allWeaponsMatrix: KillfeedWeaponRow[] = Array.from(weaponAgg.values())
+    .map(w => ({
+      ...w,
+      killPct: round1((w.kills / kDenom) * 100),
+      deathPct: round1((w.deaths / dDenom) * 100),
+    }))
+    .sort((a, b) => b.kills - a.kills || b.deaths - a.deaths || a.name.localeCompare(b.name));
+
+  const weaponsKilled = allWeaponsMatrix.filter(w => w.kills > 0).sort((a, b) => b.kills - a.kills || a.name.localeCompare(b.name));
+  const weaponsDiedTo = allWeaponsMatrix.filter(w => w.deaths > 0).sort((a, b) => b.deaths - a.deaths || a.name.localeCompare(b.name));
+
+  const weaponTypesKilled: KillfeedWeaponTypeRow[] = Array.from(typeAgg.values())
+    .filter(t => t.kills > 0)
+    .map(t => ({
+      tipo: t.tipo,
+      label: t.label,
+      color: t.color,
+      kills: t.kills,
+      killPct: round1((t.kills / kDenom) * 100),
+      deaths: t.deaths,
+      deathPct: round1((t.deaths / dDenom) * 100),
+      topWeapons: Array.from(t.weapons.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3)
+        .map(([wn, c]) => `${wn} (${c})`)
+        .join(', '),
+    }))
+    .sort((a, b) => b.kills - a.kills);
+
+  const weaponTypesDiedTo: KillfeedWeaponTypeRow[] = Array.from(typeAgg.values())
+    .filter(t => t.deaths > 0)
+    .map(t => ({
+      tipo: t.tipo,
+      label: t.label,
+      color: t.color,
+      kills: t.kills,
+      killPct: round1((t.kills / kDenom) * 100),
+      deaths: t.deaths,
+      deathPct: round1((t.deaths / dDenom) * 100),
+      topWeapons: '',
+    }))
+    .sort((a, b) => b.deaths - a.deaths);
+
+  const buildOpponentList = (
+    agg: Map<string, { name: string; count: number; weapons: Map<string, { name: string; img?: string; count: number }> }>,
+    denom: number
+  ): KillfeedOpponentRow[] =>
+    Array.from(agg.values())
+      .map(o => {
+        const team = playerTeamMap.get(normText(o.name)) || '';
+        const topW = Array.from(o.weapons.values()).sort((a, b) => b.count - a.count)[0];
+        return {
+          name: o.name,
+          team: team || (normText(o.name).includes('gas') ? 'Ambiente' : '—'),
+          teamImg: team ? findTeamLogo(team, teamsRef) : undefined,
+          img: findDimImg(data.playersDimension, o.name),
+          count: o.count,
+          pct: round1((o.count / denom) * 100),
+          topWeapon: topW ? `${topW.name} (${topW.count})` : '—',
+          topWeaponImg: topW?.img,
+        };
+      })
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+
+  const safeStats: KillfeedSafeRow[] = Array.from(safeAgg.values())
+    .filter(s => (s.safeNum >= 1 && s.safeNum <= 6) || s.kills > 0 || s.deaths > 0)
+    .sort((a, b) => a.safeNum - b.safeNum)
+    .map(s => ({
+      safe: s.safe,
+      safeNum: s.safeNum,
+      img: s.img,
+      kills: s.kills,
+      killPct: round1((s.kills / kDenom) * 100),
+      deaths: s.deaths,
+      deathPct: round1((s.deaths / dDenom) * 100),
+      kd: s.deaths > 0 ? round2(s.kills / s.deaths) : s.kills,
+    }));
+
+  // Sort events chronologically
+  events.sort((a, b) => {
+    const rdDiff = (Number(a.rd) || 0) - (Number(b.rd) || 0);
+    if (rdDiff !== 0) return rdDiff;
+    const qDiff = (Number(a.q) || 0) - (Number(b.q) || 0);
+    if (qDiff !== 0) return qDiff;
+    return a.safe.localeCompare(b.safe);
+  });
+
+  return {
+    totalKills,
+    totalDeaths,
+    kd: totalDeaths > 0 ? round2(totalKills / totalDeaths) : totalKills,
+    weaponsKilled,
+    weaponsDiedTo,
+    allWeaponsMatrix,
+    weaponTypesKilled,
+    weaponTypesDiedTo,
+    topVictims: buildOpponentList(victimAgg, kDenom),
+    topKillers: buildOpponentList(killerAgg, dDenom),
+    safeStats,
+    events,
+  };
+};
+
+// =========================================================================
+// CHAMPIONSHIP RANKINGS (Classificações completas no campeonato)
+// =========================================================================
+const buildPlayerChampionshipRankings = (
+  data: DashboardData,
+  targetNorm: string
+): ChampionshipRankRow[] => {
+  const map = new Map<string, {
+    key: string;
+    name: string;
+    matches: number;
+    kills: number;
+    damage: number;
+    hs: number;
+    knocks: number;
+    assists: number;
+    gelos: number;
+    gelosDestruidos: number;
+    reviveu: number;
+    aliadosRevividos: number;
+    mvp: number;
+  }>();
+
+  (data.players || []).forEach(p => {
+    if (!p.PLAYER) return;
+    const k = normText(p.PLAYER);
+    const cur = map.get(k) || {
+      key: k,
+      name: p.PLAYER.trim(),
+      matches: 0,
+      kills: 0,
+      damage: 0,
+      hs: 0,
+      knocks: 0,
+      assists: 0,
+      gelos: 0,
+      gelosDestruidos: 0,
+      reviveu: 0,
+      aliadosRevividos: 0,
+      mvp: 0,
+    };
+    cur.matches += 1;
+    cur.kills += parseStatNum(p.Abates);
+    cur.damage += parseStatNum(p.Dano);
+    cur.hs += parseStatNum(p.HS);
+    cur.knocks += parseStatNum(p.Deitados);
+    cur.assists += parseStatNum(p.Assistencias);
+    cur.gelos += parseStatNum(p.Gelos);
+    cur.gelosDestruidos += parseStatNum(p.GelosDestruidos);
+    cur.reviveu += parseStatNum(p.Reviveu);
+    cur.aliadosRevividos += parseStatNum(p.AliadosRevividos);
+    cur.mvp += parseStatNum(p.MVP);
+    map.set(k, cur);
+  });
+
+  const list = Array.from(map.values()).map(p => ({
+    ...p,
+    avgKills: p.matches > 0 ? p.kills / p.matches : 0,
+    avgDamage: p.matches > 0 ? p.damage / p.matches : 0,
+    hsPct: p.kills > 0 ? (p.hs / p.kills) * 100 : 0,
+    avgKnocks: p.matches > 0 ? p.knocks / p.matches : 0,
+    avgAssists: p.matches > 0 ? p.assists / p.matches : 0,
+    avgGelos: p.matches > 0 ? p.gelos / p.matches : 0,
+  }));
+
+  if (list.length === 0) return [];
+
+  const rankMetric = (
+    metric: string,
+    getter: (p: typeof list[number]) => number,
+    fmt: (v: number) => string,
+    subset = list
+  ): ChampionshipRankRow => {
+    const sorted = [...subset].sort((a, b) => getter(b) - getter(a));
+    const idx = sorted.findIndex(x => x.key === targetNorm);
+    const total = sorted.length;
+    const targetVal = idx >= 0 ? getter(sorted[idx]) : 0;
+    const leader = sorted[0];
+    const rank = idx >= 0 ? idx + 1 : total;
+    const percentile = total > 1 ? Math.round(((total - rank) / (total - 1)) * 100) : 100;
+    return {
+      metric,
+      valueDisplay: fmt(targetVal),
+      rank,
+      total,
+      leaderName: leader ? leader.name : '—',
+      leaderValueDisplay: leader ? fmt(getter(leader)) : '—',
+      percentile,
+    };
+  };
+
+  const intFmt = (v: number) => Math.round(v).toLocaleString('pt-BR');
+  const dec2Fmt = (v: number) => v.toFixed(2);
+  const pctFmt = (v: number) => `${v.toFixed(1)}%`;
+
+  // Use players with >= 5 kills for % HS ranking so 1-kill 100% outliers don't distort it
+  const hsQualified = list.filter(p => p.kills >= 5 || p.key === targetNorm);
+
+  return [
+    rankMetric('Abates Totais', p => p.kills, intFmt),
+    rankMetric('Média de Abates / Queda', p => p.avgKills, dec2Fmt),
+    rankMetric('Dano Total', p => p.damage, intFmt),
+    rankMetric('Dano Médio / Queda', p => p.avgDamage, intFmt),
+    rankMetric('Headshots (HS) Totais', p => p.hs, intFmt),
+    rankMetric('Taxa de Headshot (% HS)', p => p.hsPct, pctFmt, hsQualified.length > 0 ? hsQualified : list),
+    rankMetric('Deitados (Knocks)', p => p.knocks, intFmt),
+    rankMetric('Média de Deitados / Queda', p => p.avgKnocks, dec2Fmt),
+    rankMetric('Assistências Totais', p => p.assists, intFmt),
+    rankMetric('Média de Assistências / Queda', p => p.avgAssists, dec2Fmt),
+    rankMetric('Gelos Usados', p => p.gelos, intFmt),
+    rankMetric('Média de Gelos / Queda', p => p.avgGelos, v => v.toFixed(1)),
+    rankMetric('Gelos Destruídos', p => p.gelosDestruidos, intFmt),
+    rankMetric('Reviveu', p => p.reviveu, intFmt),
+    rankMetric('Aliados Revividos', p => p.aliadosRevividos, intFmt),
+    rankMetric('Prêmios MVP', p => p.mvp, intFmt),
+    rankMetric('Partidas Jogadas', p => p.matches, intFmt),
+  ];
+};
+
+const buildTeamChampionshipRankings = (
+  data: DashboardData,
+  teamName: string
+): ChampionshipRankRow[] => {
+  const teamsRef = data.teamsReference || [];
+  const agg = new Map<string, {
+    name: string;
+    matches: number;
+    pts: number;
+    ptsc: number;
+    abts: number;
+    booyahs: number;
+    posSum: number;
+    posCount: number;
+    damage: number;
+    hs: number;
+    knocks: number;
+    assists: number;
+    gelos: number;
+    gelosDestruidos: number;
+    reviveu: number;
+    aliadosRevividos: number;
+  }>();
+
+  const getOrCreate = (rawName: string) => {
+    const existing = Array.from(agg.values()).find(v => isSameTeam(v.name, rawName, teamsRef));
+    if (existing) return existing;
+    const obj = {
+      name: rawName.trim(),
+      matches: 0,
+      pts: 0,
+      ptsc: 0,
+      abts: 0,
+      booyahs: 0,
+      posSum: 0,
+      posCount: 0,
+      damage: 0,
+      hs: 0,
+      knocks: 0,
+      assists: 0,
+      gelos: 0,
+      gelosDestruidos: 0,
+      reviveu: 0,
+      aliadosRevividos: 0,
+    };
+    agg.set(normText(rawName), obj);
+    return obj;
+  };
+
+  (data.details || []).forEach(d => {
+    if (!d.TIME) return;
+    const cur = getOrCreate(d.TIME);
+    cur.matches += 1;
+    cur.pts += parseStatNum(d.PTS);
+    cur.ptsc += parseStatNum(d.PTSC);
+    cur.abts += parseStatNum(d.ABTS);
+    const pos = parseStatNum(d.POS);
+    if (parseStatNum(d.B) > 0 || pos === 1) cur.booyahs += 1;
+    if (pos > 0) {
+      cur.posSum += pos;
+      cur.posCount += 1;
+    }
+  });
+
+  (data.players || []).forEach(p => {
+    if (!p.TIME) return;
+    const cur = getOrCreate(p.TIME);
+    cur.damage += parseStatNum(p.Dano);
+    cur.hs += parseStatNum(p.HS);
+    cur.knocks += parseStatNum(p.Deitados);
+    cur.assists += parseStatNum(p.Assistencias);
+    cur.gelos += parseStatNum(p.Gelos);
+    cur.gelosDestruidos += parseStatNum(p.GelosDestruidos);
+    cur.reviveu += parseStatNum(p.Reviveu);
+    cur.aliadosRevividos += parseStatNum(p.AliadosRevividos);
+  });
+
+  const list = Array.from(agg.values()).filter(t => t.matches > 0).map(t => ({
+    ...t,
+    avgPts: t.pts / t.matches,
+    avgPtsc: t.ptsc / t.matches,
+    avgAbts: t.abts / t.matches,
+    avgPos: t.posCount > 0 ? t.posSum / t.posCount : 99,
+    hsPct: t.abts > 0 ? (t.hs / t.abts) * 100 : 0,
+  }));
+
+  if (list.length === 0) return [];
+
+  const rankMetric = (
+    metric: string,
+    getter: (t: typeof list[number]) => number,
+    fmt: (v: number) => string,
+    ascending = false
+  ): ChampionshipRankRow => {
+    const sorted = [...list].sort((a, b) => ascending ? getter(a) - getter(b) : getter(b) - getter(a));
+    const idx = sorted.findIndex(x => isSameTeam(x.name, teamName, teamsRef));
+    const total = sorted.length;
+    const targetVal = idx >= 0 ? getter(sorted[idx]) : 0;
+    const leader = sorted[0];
+    const rank = idx >= 0 ? idx + 1 : total;
+    const percentile = total > 1 ? Math.round(((total - rank) / (total - 1)) * 100) : 100;
+    return {
+      metric,
+      valueDisplay: fmt(targetVal),
+      rank,
+      total,
+      leaderName: leader ? leader.name : '—',
+      leaderValueDisplay: leader ? fmt(getter(leader)) : '—',
+      percentile,
+    };
+  };
+
+  const intFmt = (v: number) => Math.round(v).toLocaleString('pt-BR');
+  const dec1Fmt = (v: number) => v.toFixed(1);
+
+  return [
+    rankMetric('Pontos Totais (PTS)', t => t.pts, intFmt),
+    rankMetric('Média de Pontos / Queda', t => t.avgPts, dec1Fmt),
+    rankMetric('Pontos de Posição (PTSC)', t => t.ptsc, intFmt),
+    rankMetric('Média PTSC / Queda', t => t.avgPtsc, dec1Fmt),
+    rankMetric('Abates Totais (ABTS)', t => t.abts, intFmt),
+    rankMetric('Média de Abates / Queda', t => t.avgAbts, dec1Fmt),
+    rankMetric('Booyahs (Vitórias)', t => t.booyahs, intFmt),
+    rankMetric('Posição Média (menor é melhor)', t => t.avgPos, v => `${v.toFixed(1)}º`, true),
+    rankMetric('Dano Total do Elenco', t => t.damage, intFmt),
+    rankMetric('Headshots (HS) do Elenco', t => t.hs, intFmt),
+    rankMetric('Taxa de HS (%)', t => t.hsPct, v => `${v.toFixed(1)}%`),
+    rankMetric('Deitados (Knocks)', t => t.knocks, intFmt),
+    rankMetric('Assistências', t => t.assists, intFmt),
+    rankMetric('Gelos Usados', t => t.gelos, intFmt),
+    rankMetric('Gelos Destruídos', t => t.gelosDestruidos, intFmt),
+    rankMetric('Aliados Revividos', t => t.aliadosRevividos, intFmt),
+  ];
 };
 
 const aggregateTeamChars = (
@@ -1360,6 +2011,12 @@ export const buildTeamReportData = (
     maps,
     matches,
     indicators: TEAM_INDICATORS,
+    killfeed: buildKillfeedBundle(
+      data,
+      new Set(roster.map(r => normText(r.name))),
+      filters
+    ),
+    rankings: buildTeamChampionshipRankings(data, teamName),
     availableRounds,
     availableMaps,
   };
