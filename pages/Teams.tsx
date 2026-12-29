@@ -4764,6 +4764,14 @@ defaultOpen={false}
 </div>
 <div className="absolute top-6 right-6 z-20 flex items-center gap-2">
 <button
+onClick={() => navigate(`/relatorio?type=team&name=${encodeURIComponent(selectedTeamStats.name)}`)}
+className="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white font-black text-xs uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-md cursor-pointer"
+title="Gerar dossiê completo em PDF ou Slides para esta equipe"
+>
+<FileText size={14} className="text-yellow-400" />
+<span>Dossiê PDF / Slides</span>
+</button>
+<button
 onClick={() => navigate(`/slides?type=team&name=${encodeURIComponent(selectedTeamStats.name)}`)}
 className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-yellow-500 to-amber-500 text-black font-black text-xs uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-lg shadow-yellow-500/25 hover:scale-105 cursor-pointer"
 title="Apresentar este time em slides para reunião"

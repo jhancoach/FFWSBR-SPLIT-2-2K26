@@ -237,7 +237,7 @@
       }
 
       @media print {
-        @page { size: landscape; margin: 0.8cm; }
+        @page { size: landscape; margin: 0.4cm; }
         body { 
           background: #0a0a0a !important; 
           color: #ffffff !important; 
@@ -247,6 +247,12 @@
         nav, .no-print { display: none !important; }
         .printable-area, table { width: 100% !important; max-width: 100% !important; }
         table th, table td { color: #ffffff !important; }
+        .dossier-page table th, .dossier-page table td { color: inherit !important; }
+        .dossier-page {
+          border: none !important;
+          box-shadow: none !important;
+          margin: 0 auto !important;
+        }
       }
     </style>
   <script type="importmap">

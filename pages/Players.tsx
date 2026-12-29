@@ -5458,12 +5458,12 @@ const Players: React.FC<PlayersProps> = ({ data }) => {
                                </button>
                                <div className="flex items-center gap-2">
                                    <button 
-                                       onClick={() => window.print()}
+                                       onClick={() => navigate(`/relatorio?type=player&name=${encodeURIComponent(filters.players[0])}`)}
                                        className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-red-600/25 via-red-500/35 to-amber-500/25 border border-red-500/40 text-red-300 hover:text-white font-black text-xs uppercase tracking-wider shadow-md shadow-red-500/10 hover:scale-105 transition-all cursor-pointer"
-                                       title="Exportar dossiê do atleta em relatório PDF estruturado para envio externo"
+                                       title="Gerar dossiê completo em PDF ou Slides com estatísticas, personagens, mapas e gráficos com rótulos"
                                    >
-                                       <Download size={14} className="text-red-400" />
-                                       <span>Exportar para PDF</span>
+                                       <FileText size={14} className="text-red-400" />
+                                       <span>Dossiê PDF / Slides</span>
                                    </button>
                                    <button 
                                        onClick={() => navigate(`/slides?type=player&name=${encodeURIComponent(filters.players[0])}`)}

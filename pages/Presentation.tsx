@@ -1181,12 +1181,12 @@ export const Presentation: React.FC<PresentationProps> = ({ data }) => {
 
           {/* Exportar para PDF (Destaque) */}
           <button
-            onClick={() => window.print()}
+            onClick={() => navigate(`/relatorio?type=${mode}&name=${encodeURIComponent(mode === 'team' ? selectedTeamName : selectedPlayerName)}`)}
             className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-red-600/25 via-red-500/35 to-amber-500/25 border border-red-500/40 text-red-300 hover:text-white hover:border-red-400 text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-md shadow-red-500/10 cursor-pointer"
-            title="Exportar apresentação completa em relatório PDF estruturado para envio externo"
+            title="Abrir Dossiê completo em PDF e Slides com gráficos com rótulos e tabela partida a partida"
           >
             <FileText size={14} className="text-red-400" />
-            <span className="hidden sm:inline">Exportar para PDF</span>
+            <span className="hidden sm:inline">Dossiê PDF / Slides</span>
           </button>
 
           {/* Download Slide Atual (PNG) */}
